@@ -91,6 +91,9 @@ for (const platform of ['desktop', 'web']) {
 
   test(`${platform}: frame picking links source and focus; fixed screen geometry follows pan and zoom`, async ({ page, viewer }) => {
     await viewer.open('usage-inspector', { platform });
+    // Collapse the right dock and refit so nested frame borders stay wider apart than the 4 px border hit margin.
+    await page.keyboard.press('Control+Shift+B');
+    await page.keyboard.press('f');
     const pair = await usage(page, '%pair1');
     const box = frame(page, pair.object).locator(':scope > rect');
     const fill = page.locator(`#canvas .usage-fill[data-usage="${pair.object}"]`);

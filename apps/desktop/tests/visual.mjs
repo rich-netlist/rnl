@@ -42,7 +42,7 @@ export async function screenshotEvidence(png) {
     starting:document.body.classList.contains("starting"), startup:!!document.getElementById("startup"),
     loading:!!document.querySelector('#loading:not([hidden])'),
     regions:[inspect('#tab-netlist',[5,5,5,5],30), inspect('#source',[70,5,18,18],150),
-      inspect('#canvas',[20,20,20,20],200)]};
+      inspect('#canvas',[20,20,44,20],200)]};
 }
 
 export function assertPainted(evidence) {

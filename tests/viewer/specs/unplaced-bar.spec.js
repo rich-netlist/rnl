@@ -47,8 +47,9 @@ test("Not drawn (6) in the bar expands a collapsed side panel first", async ({ p
   await viewer.open("unplaced", DESKTOP);
   await page.evaluate(() => window.viewer.command("panel-hide"));
   await expect(page.locator("#app")).toHaveClass(/sidebar-hidden/);
+  await expect(page.locator("#app")).toHaveClass(/sidebar-right-hidden/);
   await bar(page).getByRole("button", { name: VIEW }).click();
-  await expect(page.locator("#app")).not.toHaveClass(/sidebar-hidden/);
+  await expect(page.locator("#app")).not.toHaveClass(/sidebar-right-hidden/);
   await expect(page.locator("#pane-unplaced")).toBeVisible();
 });
 

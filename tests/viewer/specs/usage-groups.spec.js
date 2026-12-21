@@ -348,6 +348,9 @@ test("the steps of nested frames: by the frames shown, the outer three of a nest
 
 test("the titles of the frames shown do not lie on one another", async ({ page, viewer }) => {
   await viewer.open("ota-nested-usages");
+  // Collapse the right dock and refit so more than three frame titles fit their boxes at once.
+  await page.keyboard.press("Control+Shift+B");
+  await page.keyboard.press("f");
   const titles = await page.locator("#canvas .usage-frame .usage-title:not([display=none])").evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
   expect(titles.length).toBeGreaterThan(3);
   for (const [i, a] of titles.entries()) for (const b of titles.slice(i + 1)) {

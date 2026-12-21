@@ -18,8 +18,8 @@ body.embed[data-background="dark"] {
   --accent: #8fb4e6;
   color-scheme: dark;
 }
-.embed #menubar, .embed #sidebar, .embed #vsplit, .embed .statusbar, .embed .level-bar, .embed .manifest-bar, .embed .params-bar { display: none; }
-.embed #app, .embed #app.sidebar-hidden { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.embed #menubar, .embed #sidebar, .embed #sidebar-right, .embed #vsplit, .embed #vsplit-right, .embed .edge-rail, .embed .viewer-toolbar, .embed .statusbar, .embed .level-bar, .embed .manifest-bar, .embed .params-bar { display: none; }
+.embed #app, .embed #app.sidebar-hidden { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .embed .drawing { grid-column: 1; grid-template-rows: minmax(0, 1fr); }
 .embed .drawing > .canvas { grid-row: 1; }
 #embed-open[hidden] { display: none; }

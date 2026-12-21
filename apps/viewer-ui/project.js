@@ -31,7 +31,7 @@ import {
 } from "./manifest-engine.js";
 import { isNetworkAllowed, networkFetch } from "./network.js";
 import { currentSource, isLoading, openSource } from "./open.js";
-import { setPane, setSidebar } from "./panels.js";
+import { showPane } from "./panels.js";
 import { isLibraryChanging, pathGroups, projectSnapshot, setProjectFiles } from "./pool.js";
 import {
   bindingSnapshot,
@@ -1536,8 +1536,7 @@ async function openFormat3Project(picked, archive, rawManifestText, json, limits
     }
   }
 
-  setSidebar(true);
-  setPane("files");
+  showPane("files", { focus: false });
   const opened = await openMountEntry(mounted.mountId, primaryEntry, {
     confirmed: true,
     navigateLocation: kind === "library",
@@ -1992,8 +1991,7 @@ export async function openProject() {
     const read = await loadManifest(json, { root, limits, readFile: async (path) => (archive.has(path) ? archive.get(path).read() : null) });
     const { source, items } = await shell.projectSource(read, picked);
     if (!(await setProjectFiles(items, read.formats, read.settings, source))) return;
-    setSidebar(true);
-    setPane("files");
+    showPane("files", { focus: false });
     if (await openSource(source, false, undefined, false, null, null, true)) {
       // a level of a file the entry includes opens in the context of the entry, as it was shown
       await showLevel(read.level, read.file);

@@ -54,6 +54,78 @@ export function canvasToolbar(prefix, { persistBackground, extra = [] }) {
   return toolbar;
 }
 
+/**
+ * Mount the full-viewer top-right vertical quick-action toolbar inside `#canvas`.
+ * Automatically hides itself while Minimal mode is active so only one `.canvas-toolbar` is visible.
+ */
+export function viewerToolbar({
+  hasSolve = false,
+  hasMinimal = true,
+  onCommand,
+  isGridShown,
+  isMinimalOn,
+  isSolveEnabled,
+}) {
+  const toolbar = document.createElement("div");
+  toolbar.id = "viewer-toolbar";
+  toolbar.className = "canvas-toolbar viewer-toolbar";
+  toolbar.setAttribute("role", "group");
+  setAttr(toolbar, "aria-label", m("Canvas tools"));
+
+  const items = [
+    ["fit", m("Fit to window (F)"), "M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4", () => onCommand("fit")],
+    ["zoom-in", m("Zoom in"), "M3 8h10M8 3v10", () => onCommand("zoom-in")],
+    ["zoom-out", m("Zoom out"), "M3 8h10", () => onCommand("zoom-out")],
+    ["grid", m("Show grid (G)"), "M2 2h12v12H2zM6 2v12M10 2v12M2 6h12M2 10h12", () => onCommand("toggle-grid")],
+    ["background", m("Canvas background"), "M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2z",
+      () => setBackground(isDark() ? "light" : "dark", { persist: true }), "M8 2a6 6 0 0 0 0 12z"],
+    ...(hasSolve ? [["solve", m("Solve (F9)"), "M9 1 3 9h4l-1 6 7-9H9z", () => onCommand("solve")]] : []),
+    ...(hasMinimal ? [["minimal", m("Minimal mode (M)"), "M2 3h12v10H2zM2 6h12", () => onCommand("toggle-minimal")]] : []),
+  ];
+
+  for (const [id, label, drawing, action, solid] of items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = `viewer-${id}`;
+    setAttr(button, "title", label);
+    setAttr(button, "aria-label", label);
+    const icon = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+    icon.append(svgElement("path", {
+      d: drawing, fill: "none", stroke: "currentColor", "stroke-width": 1.5,
+      "stroke-linecap": "round", "stroke-linejoin": "round",
+    }));
+    if (solid) icon.append(svgElement("path", { d: solid, fill: "currentColor" }));
+    button.append(icon);
+    button.addEventListener("click", action);
+    toolbar.append(button);
+  }
+
+  const gridBtn = toolbar.querySelector("#viewer-grid");
+  const bgBtn = toolbar.querySelector("#viewer-background");
+  const solveBtn = toolbar.querySelector("#viewer-solve");
+  const minBtn = toolbar.querySelector("#viewer-minimal");
+
+  const syncGrid = () => gridBtn?.setAttribute("aria-pressed", String(Boolean(isGridShown?.())));
+  const syncBg = () => bgBtn?.setAttribute("aria-pressed", String(isDark()));
+  const syncSolve = () => { if (solveBtn && isSolveEnabled) solveBtn.disabled = !isSolveEnabled(); };
+  const syncMinimal = () => {
+    const min = Boolean(isMinimalOn?.());
+    toolbar.hidden = min;
+    minBtn?.setAttribute("aria-pressed", String(min));
+  };
+
+  window.addEventListener("grid-changed", syncGrid);
+  window.addEventListener("background-colors", syncBg);
+  window.addEventListener("viewer-level", syncSolve);
+  window.addEventListener("viewer-minimal", syncMinimal);
+  syncGrid();
+  syncBg();
+  syncSolve();
+  syncMinimal();
+  stopCanvasGestures(toolbar);
+  return toolbar;
+}
+
 export function canvasPath(prefix) {
   const crumbs = document.createElement("nav");
   crumbs.id = `${prefix}-path`;

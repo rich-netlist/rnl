@@ -40,18 +40,25 @@ test("F and Backspace do not count while Ctrl or Alt is held", async ({ page, vi
 test("a key with Ctrl and a letter counts only with the Shift it names", async ({ page, viewer }) => {
   // the marks the shell was told at start
   const start = (await viewer.calls("setCheck")).length;
-  await page.keyboard.press("Control+Shift+B");
+  await page.keyboard.press("Control+Shift+Q");
   await page.keyboard.press("Control+M");
   await page.keyboard.press("Control+B");
   await expect(page.locator("#sidebar")).toBeHidden();
+  await page.keyboard.press("Control+Shift+B");
+  await expect(page.locator("#sidebar-right")).toBeHidden();
   await page.keyboard.press("Control+Shift+M");
   await expect(page.locator("#pane-netlist")).toHaveClass(/\bproblems-folded\b/);
-  // The two shortcuts counted; hiding also clears all pane check marks.
+  // Only the shortcuts matching their declared Shift state counted; hiding both docks clears all pane marks.
   const changes = (await viewer.calls("setCheck")).slice(start);
-  expect(changes.filter(([id]) => !id.startsWith("panel-"))).toEqual([["toggle-netlist", false], ["toggle-problems", false]]);
-  expect(changes.filter(([id]) => id.startsWith("panel-"))).toEqual(
-    ["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve", "comments"].map(name => [`panel-${name}`, false]),
-  );
+  expect(changes.some(([id]) => id === "toggle-edit")).toBe(false);
+  expect(changes.filter(([id]) => id === "toggle-problems")).toEqual([["toggle-problems", false]]);
+  expect(await page.evaluate(() => window.fakeShell.checks)).toMatchObject({
+    "toggle-netlist": false,
+    "toggle-right-sidebar": false,
+    "toggle-problems": false,
+    "toggle-edit": false,
+    ...Object.fromEntries(["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve", "comments"].map(name => [`panel-${name}`, false])),
+  });
 });
 
 test("G shows and hides the grid, but not while Ctrl or Alt is held, nor in a text box", async ({ page, viewer }) => {

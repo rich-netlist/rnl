@@ -6,7 +6,7 @@ import { inform, modal, offer } from "./dialog.js";
 import { setCheck } from "./commands.js";
 import { changes, rebaseSource } from "./edits.js";
 import { closeDocument, currentSource, isLoading, openSource } from "./open.js";
-import { setPane, setSidebar } from "./panels.js";
+import { showPane } from "./panels.js";
 import { shell } from "./shell.js";
 import { navigate } from "./navigation.js";
 import { $, load, save, settingsPath } from "./util.js";
@@ -675,7 +675,7 @@ export async function includeFiles(kind) {
     if (!added.length) return false;
     addItems(added);
   });
-  if (changed) { setSidebar(true); setPane("files"); }
+  if (changed) showPane("files", { focus: false });
 }
 
 /** Include the exact published package offered beneath a missing-package diagnostic. */
@@ -1752,8 +1752,7 @@ export async function startPool() {
   shell.onInclude?.((added) => update(() => {
     if (!added.length) return false;
     addItems(added);
-    setSidebar(true);
-    setPane("files");
+    showPane("files", { focus: false });
   }));
   window.addEventListener("library-shown", () => { if (!changing && !isLoading()) scanPaths().catch(console.error); });
   window.addEventListener("language-changed", () => { if ($("library-groups").querySelector(".lib-manifest, .lib-mounted") || !$("library-details")?.hidden) render(); });

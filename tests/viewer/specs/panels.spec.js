@@ -17,28 +17,30 @@ async function dragSplitter(page, viewer, selector, to) {
 
 test("the side panel's splitter stays within its limits, and the width is kept", async ({ page, viewer }) => {
   await viewer.open("04-hierarchy");
-  expect(await size(page, "#sidebar", "width")).toBe(420);
+  // Collapse the right dock so the left splitter exercises the full single-dock range alongside the 18 px right rail.
+  await page.keyboard.press("Control+Shift+B");
+  expect(await size(page, "#sidebar", "width")).toBe(336);
   // as narrow as 220 pixels
   await dragSplitter(page, viewer, "#vsplit", { x: 0 });
   expect(await size(page, "#sidebar", "width")).toBe(220);
   expect(await viewer.stored("sidebar-width")).toBe(220);
-  // as wide as three quarters of the window, which leaves the drawing 280 pixels or more
+  // as wide as leaves the drawing 280 pixels alongside the 5 px splitter and 18 px right edge rail (1200 - 280 - 5 - 18 = 897)
   await dragSplitter(page, viewer, "#vsplit", { x: 1199 });
-  expect(await size(page, "#sidebar", "width")).toBe(900);
-  expect(await viewer.stored("sidebar-width")).toBe(900);
+  expect(await size(page, "#sidebar", "width")).toBe(897);
+  expect(await viewer.stored("sidebar-width")).toBe(897);
   await dragSplitter(page, viewer, "#vsplit", { x: 600 });
   const width = await size(page, "#sidebar", "width");
   expect(Math.abs(width - 600)).toBeLessThanOrEqual(3);
   expect(await viewer.stored("sidebar-width")).toBe(width);
   // the drawing has the rest, and its view follows
-  await expect.poll(() => size(page, "#canvas", "width")).toBe(1200 - width - 5);
+  await expect.poll(() => size(page, "#canvas", "width")).toBe(1200 - width - 5 - 18);
 
   await viewer.open("04-hierarchy");
   expect(await size(page, "#sidebar", "width")).toBe(width);
-  // a narrower window leaves the drawing its 280 pixels
+  // a narrower window leaves the drawing its 280 pixels (800 - 280 - 5 - 18 = 497)
   await page.setViewportSize({ width: 800, height: 800 });
-  await expect.poll(() => size(page, "#sidebar", "width")).toBe(520);
-  await expect.poll(() => size(page, "#canvas", "width")).toBe(275);
+  await expect.poll(() => size(page, "#sidebar", "width")).toBe(497);
+  await expect.poll(() => size(page, "#canvas", "width")).toBe(280);
 });
 
 test("the problems' splitter stays within its limits, and the height is kept", async ({ page, viewer }) => {
@@ -88,14 +90,17 @@ test("the buttons and Ctrl+B hide and show the side panel, which stays so", asyn
   await page.locator("#hide-sidebar").click();
   await expect(page.locator("#sidebar")).toBeHidden();
   await expect(page.locator("#vsplit")).toBeHidden();
-  await expect.poll(() => size(page, "#canvas", "width")).toBe(1200);
+  // With left collapsed (18 px rail) and right open (276 px + 5 px splitter), the canvas takes the remainder.
+  await expect.poll(() => size(page, "#canvas", "width")).toBe(1200 - 18 - 5 - 276);
+  await page.keyboard.press("Control+Shift+B");
+  await expect.poll(() => size(page, "#canvas", "width")).toBe(1200 - 18 - 18);
   expect(await viewer.stored("sidebar-shown")).toBe(false);
 
   await viewer.open("04-hierarchy");
   await expect(page.locator("#sidebar")).toBeHidden();
   await page.locator("#show-sidebar").click();
   await expect(page.locator("#sidebar")).toBeVisible();
-  expect(await size(page, "#sidebar", "width")).toBe(420);
+  expect(await size(page, "#sidebar", "width")).toBe(336);
   expect(await viewer.stored("sidebar-shown")).toBe(true);
   await page.keyboard.press("Control+B");
   await expect(page.locator("#sidebar")).toBeHidden();
@@ -147,9 +152,10 @@ test("at its narrowest the side panel stays beside its splitter", async ({ page,
   const apart = () =>
     page.evaluate(() => {
       const box = (el) => el.getBoundingClientRect();
-      const [side, split, drawing] = [box(document.getElementById("sidebar")), box(document.getElementById("vsplit")), box(document.querySelector(".drawing"))];
+      const sideEl = document.getElementById("sidebar");
+      const [side, split, drawing] = [box(sideEl), box(document.getElementById("vsplit")), box(document.querySelector(".drawing"))];
       const parts = [".side-head", ".pane:not([hidden])", ".pane:not([hidden]) > *", "#problems-head", "#hide-sidebar"];
-      const wide = [...document.querySelectorAll(parts.join(", "))].filter((e) => box(e).width > 0 && box(e).right > side.right + 0.5);
+      const wide = [...sideEl.querySelectorAll(parts.join(", "))].filter((e) => box(e).width > 0 && box(e).right > side.right + 0.5);
       const covered = [];
       for (let y = split.top + 10; y < split.bottom; y += 20) {
         if (document.elementFromPoint(split.left + split.width / 2, y) !== document.getElementById("vsplit")) covered.push(Math.round(y));

@@ -127,7 +127,7 @@ test.describe("the objects not drawn", () => {
     await show(page);
     await rows(page).filter({ has: page.locator(".name", { hasText: /^M1$/ }) }).click();
     await expect(page.locator("#pane-netlist")).toBeVisible();
-    await expect(page.locator("#pane-unplaced")).toBeHidden();
+    await expect(page.locator("#pane-unplaced")).toBeVisible();
     await expect(viewer.line(first)).toHaveClass(/flash/);
     expect(await viewer.within(viewer.line(first))).toBe(true);
     await viewer.selected("instance M1 in unplaced.sp");

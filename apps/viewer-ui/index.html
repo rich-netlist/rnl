@@ -13,9 +13,9 @@ body.starting > #app, body.starting > .menubar, body.starting > .statusbar { vis
 .startup strong { font-size: 28px; font-weight: 600; }
 .startup small { min-height: 1.4em; color: var(--muted, #6b6b70); font-size: 13px; }
 @media (prefers-color-scheme: dark) {
-  body { background: #1f1f22; color: #e8e8ea; }
-  .startup { background: var(--bg, #1f1f22); }
-  .startup small { color: var(--muted, #9a9aa2); }
+  :root:not([data-theme]) body { background: #1f1f22; color: #e8e8ea; }
+  :root:not([data-theme]) .startup { background: var(--bg, #1f1f22); }
+  :root:not([data-theme]) .startup small { color: var(--muted, #9a9aa2); }
 }
 </style>
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
@@ -143,9 +143,10 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
 </div>
 <nav id="menubar" class="menubar" role="menubar" aria-label="Menu bar" hidden></nav>
 <div id="app" class="app">
-  <aside id="sidebar" class="sidebar" aria-label="Side panel">
+  <button id="rail-left" class="edge-rail" type="button" hidden title="Show left side panel (Ctrl+B)" aria-label="Show left side panel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <aside id="sidebar" class="sidebar sidebar-left" aria-label="Left side panel">
     <div class="side-head">
-      <nav class="tabs view-tabs" role="tablist" aria-label="Side panel views">
+      <nav id="tabs-left" class="tabs view-tabs" role="tablist" aria-label="Left side panel views">
         <button id="tab-files" type="button" role="tab" aria-controls="pane-files" aria-selected="false" aria-keyshortcuts="1"><span class="tab-key" aria-hidden="true">1</span>Library</button>
         <button id="tab-netlist" type="button" role="tab" aria-controls="pane-netlist" aria-selected="true" aria-keyshortcuts="2"><span class="tab-key" aria-hidden="true">2</span>Netlist</button>
         <button id="tab-hierarchy" type="button" role="tab" aria-controls="pane-hierarchy" aria-selected="false" aria-keyshortcuts="3"><span class="tab-key" aria-hidden="true">3</span>Hierarchy</button>
@@ -155,6 +156,7 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
         <button id="tab-solve" type="button" role="tab" aria-controls="pane-solve" aria-selected="false" aria-keyshortcuts="7" hidden><span class="tab-key" aria-hidden="true">7</span>Solve</button>
         <button id="tab-comments" type="button" role="tab" aria-controls="pane-comments" aria-selected="false" aria-keyshortcuts="8" title="The comment threads of the current level"><span class="tab-key" aria-hidden="true">8</span>Comments<span id="comments-tab-count" class="tab-count"></span></button>
       </nav>
+      <button id="move-left-pane" class="icon move-pane" type="button" title="Move active panel to the right" aria-label="Move active panel to the right">&#x21C6;</button>
       <button id="hide-sidebar" class="icon" type="button" title="Hide the side panel (Ctrl+B)" aria-label="Hide the side panel">&#x2039;</button>
     </div>
 
@@ -341,6 +343,15 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
       <div id="solve-progress-host" class="solve-progress-host"></div>
     </div>
   </main>
+  <div id="vsplit-right" class="vsplit vsplit-right" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
+  <aside id="sidebar-right" class="sidebar sidebar-right" aria-label="Right side panel">
+    <div class="side-head">
+      <nav id="tabs-right" class="tabs view-tabs" role="tablist" aria-label="Right side panel views"></nav>
+      <button id="move-right-pane" class="icon move-pane" type="button" title="Move active panel to the left" aria-label="Move active panel to the left">&#x21C6;</button>
+      <button id="hide-sidebar-right" class="icon" type="button" title="Hide the right side panel (Ctrl+Shift+B)" aria-label="Hide the right side panel">&#x203A;</button>
+    </div>
+  </aside>
+  <button id="rail-right" class="edge-rail" type="button" hidden title="Show right side panel (Ctrl+Shift+B)" aria-label="Show right side panel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </div>
 <footer class="statusbar">
   <span id="selection" class="selection"></span>
@@ -359,6 +370,8 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
 </nav>
 <div id="hover-tip" class="hover-tip" role="tooltip" hidden></div>
 <div id="pick-list" class="pick-list" role="listbox" tabindex="-1" aria-label="Objects at this point" hidden></div>
+<div id="dock-ghost" class="dock-ghost" hidden></div>
+<div id="dock-target" class="dock-target" hidden></div>
 <script type="module" src="startup.js"></script>
 <script type="module" src="main.js"></script>
 </body>
