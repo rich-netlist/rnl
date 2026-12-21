@@ -4,7 +4,7 @@ import { includeStd, setIncludeStd } from "./standard-package.js";
 import { solving, previewing } from "./solve.js";
 import { inform, modal, offer } from "./dialog.js";
 import { setCheck } from "./commands.js";
-import { changes, rebaseSource } from "./edits.js";
+import { changes, dirtyByPhysicalKey, dirtyPaths, rebaseSource, restoreBuffers, snapshotBuffers, unappliedPaths } from "./edits.js";
 import { closeDocument, currentSource, isLoading, openSource } from "./open.js";
 import { showPane } from "./panels.js";
 import { shell } from "./shell.js";
@@ -30,6 +30,7 @@ import {
   normalizeLogicalPath,
   pathBasename,
   physicalDisplayOf,
+  physicalKeyOf,
   summarizeRules,
   trustLabel,
   workspacePathOf,
@@ -75,6 +76,7 @@ let inspected = null;
 let dragState = null;
 const dragMeta = new WeakMap();
 let suppressDragClick = false;
+let canceledDragPointerId = null;
 // active floating dropdown menu (library `⋯`, Reset Order, or attached dependency context menu)
 let activeLibMenu = null;
 
@@ -370,6 +372,11 @@ function cancelLibDrag() {
   dragState = null;
 }
 
+document.addEventListener("pointerdown", () => {
+  canceledDragPointerId = null;
+  suppressDragClick = false;
+}, true);
+
 document.addEventListener("click", (e) => {
   if (!suppressDragClick) return;
   suppressDragClick = false;
@@ -428,6 +435,12 @@ window.addEventListener("pointermove", (e) => {
 }, { capture: true });
 
 window.addEventListener("pointerup", (e) => {
+  if (canceledDragPointerId !== null && canceledDragPointerId === e.pointerId) {
+    canceledDragPointerId = null;
+    suppressDragClick = true;
+    setTimeout(() => { suppressDragClick = false; }, 0);
+    return;
+  }
   const d = dragState;
   if (!d || d.pointerId !== e.pointerId) return;
   const { started, index: from, targetEl, targetIndex, after, onDrop } = d;
@@ -442,11 +455,24 @@ window.addEventListener("pointerup", (e) => {
 }, { capture: true });
 
 window.addEventListener("pointercancel", (e) => {
-  if (dragState && dragState.pointerId === e.pointerId) cancelLibDrag();
+  if (!dragState || dragState.pointerId !== e.pointerId) return;
+  if (dragState.started) {
+    canceledDragPointerId = dragState.pointerId;
+    suppressDragClick = true;
+  }
+  cancelLibDrag();
 }, { capture: true });
-window.addEventListener("blur", cancelLibDrag);
+window.addEventListener("blur", () => {
+  canceledDragPointerId = null;
+  suppressDragClick = false;
+  cancelLibDrag();
+});
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && dragState) {
+    if (dragState.started) {
+      canceledDragPointerId = dragState.pointerId;
+      suppressDragClick = true;
+    }
     cancelLibDrag();
     e.preventDefault();
     e.stopPropagation();
@@ -1224,26 +1250,102 @@ async function excludeSessionMountFile(logicalPath) {
   };
 
   changing = true;
+  let storeSnap = null;
+  let bufferSnap = null;
+  let orderSnap = null;
+  let inspectedSnap = null;
+  let plainCtxSnap = null;
+  const shownBefore = currentSource();
+  const rootBefore = entrySource(shownBefore);
+  const rollback = () => {
+    if (!storeSnap) return;
+    mountStore.restore(storeSnap);
+    restoreBuffers(bufferSnap);
+    sessionVisualOrder = orderSnap;
+    inspected = inspectedSnap;
+    if (plainCtxSnap && rootBefore) {
+      if (plainCtxSnap.buildContext === undefined) delete rootBefore.buildContext;
+      else rootBefore.buildContext = plainCtxSnap.buildContext;
+      if (plainCtxSnap.rulesVersion === undefined) delete rootBefore.rulesVersion;
+      else rootBefore.rulesVersion = plainCtxSnap.rulesVersion;
+    }
+  };
   try {
     if (isCurrentSessionFile) {
       const closed = await closeDocument({ beforeClose: doRemove });
       if (closed) render();
       return Boolean(closed);
     }
+
+    // Refuse excluding a non-current Session file holding unsaved edits when no remaining
+    // Session file shares the same physical source.
+    const dirtyMap = dirtyByPhysicalKey();
+    const targetEntry = session.manifest.files[logicalPath];
+    if (dirtyMap.size > 0 && targetEntry) {
+      const targetPk = physicalKeyOf(targetEntry, `${SESSION_MOUNT_ID}:${logicalPath}`);
+      const sharedByRemaining = Object.entries(session.manifest.files || {}).some(
+        ([otherLp, otherEntry]) => otherLp !== logicalPath
+          && physicalKeyOf(otherEntry, `${SESSION_MOUNT_ID}:${otherLp}`) === targetPk,
+      );
+      if (dirtyMap.has(targetPk) && !sharedByRemaining) {
+        await inform({
+          title: m("Library"),
+          paragraphs: [
+            m`Cannot exclude ${logicalPath}: it has unsaved edits. Save or discard edits first.`,
+          ],
+        });
+        return false;
+      }
+    }
+
+    storeSnap = mountStore.snapshot();
+    bufferSnap = snapshotBuffers();
+    orderSnap = sessionVisualOrder.slice();
+    inspectedSnap = inspected;
+    if (shownBefore && !rootBefore?.mountId) {
+      plainCtxSnap = {
+        buildContext: rootBefore?.buildContext ? structuredClone(rootBefore.buildContext) : undefined,
+        rulesVersion: rootBefore?.rulesVersion,
+      };
+    }
+
     const removed = await doRemove();
     if (!removed) return false;
     render();
-    if (currentSource()) {
-      const rootSrc = entrySource(currentSource());
-      if (rootSrc?.mountId) {
-        await rebuildActiveMount({ keepDirty: true });
+    if (shownBefore) {
+      if (rootBefore?.mountId) {
+        const rebuilt = await rebuildActiveMount({
+          keepDirty: true,
+          silentError: true,
+          rejectReboundDirty: true,
+        });
+        if (!rebuilt) throw new Error(m`Could not rebuild after excluding ${logicalPath}.`);
       } else {
-        await applyPlainSessionOverrides(currentSource());
-        await openSource(currentSource(), true, changes(true), false, null, null, false, { oneLine: true, keepDirty: true });
+        await applyPlainSessionOverrides(shownBefore);
+        const dirtySet = new Set([...dirtyPaths(), ...unappliedPaths()]);
+        if (dirtySet.size > 0 && shownDoc) {
+          const targetWs = workspacePathOf(session, logicalPath);
+          const removedDirty = [...dirtySet].some((p) => {
+            const fullWs = sourcePath(shownDoc, { path: p }).replace(/^\/?<pool>(?=\/)/, "");
+            return fullWs === targetWs;
+          });
+          if (removedDirty) {
+            throw new Error(
+              m`Cannot exclude ${logicalPath}: it has unsaved edits. Save or discard edits first.`,
+            );
+          }
+        }
+        const rebuilt = await openSource(shownBefore, true, changes(true), false, null, null, false, {
+          oneLine: true,
+          keepDirty: true,
+          silentError: true,
+        });
+        if (!rebuilt) throw new Error(m`Could not rebuild after excluding ${logicalPath}.`);
       }
     }
     return true;
   } catch (e) {
+    rollback();
     render();
     await inform({ title: m("Library"), paragraphs: [e instanceof Error ? e.message : String(e)] });
     return false;

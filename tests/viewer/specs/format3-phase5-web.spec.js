@@ -205,6 +205,26 @@ test("Four-layer sidebar, visual drag/keyboard reorder, L2 Reset Order, details 
   expect(await libTitles()).toEqual(["Beta Filter Kit", "Alpha Analog Kit"]);
   await expect(alphaGroup.locator(".lib-toggle")).toHaveAttribute("aria-expanded", "true");
 
+  // Pressing Escape after dragging past 6px and releasing on the original toggle must NOT reorder or collapse (P2-3).
+  const alphaToggle = alphaGroup.locator(".lib-toggle");
+  const alphaHeadBox = await alphaToggle.boundingBox();
+  const betaHeadBox = await betaGroup.locator(".lib-mounted-head").boundingBox();
+  await page.mouse.move(alphaHeadBox.x + 24, alphaHeadBox.y + alphaHeadBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(betaHeadBox.x + 24, betaHeadBox.y + betaHeadBox.height * 0.25, { steps: 8 });
+  await expect(alphaGroup.locator(".lib-mounted-head")).toHaveClass(/\bdragging\b/);
+  await page.keyboard.press("Escape");
+  await expect(alphaGroup.locator(".lib-mounted-head")).not.toHaveClass(/\bdragging\b/);
+  await page.mouse.move(alphaHeadBox.x + 24, alphaHeadBox.y + alphaHeadBox.height / 2);
+  await page.mouse.up();
+  expect(await libTitles()).toEqual(["Beta Filter Kit", "Alpha Analog Kit"]);
+  await expect(alphaToggle).toHaveAttribute("aria-expanded", "true");
+  // Next normal click still works cleanly (no lingering click suppression).
+  await alphaToggle.click();
+  await expect(alphaToggle).toHaveAttribute("aria-expanded", "false");
+  await alphaToggle.click();
+  await expect(alphaToggle).toHaveAttribute("aria-expanded", "true");
+
   await page.locator('.lib-layer[data-layer="libraries"] > .lib-layer-head .lib-order-btn').click();
   await page.locator('.lib-action-menu [data-action="lib-order-mount"]').click();
   expect(await libTitles()).toEqual(["Alpha Analog Kit", "Beta Filter Kit"]);
@@ -699,13 +719,18 @@ test("L3 Global PATH reordering flips actual resolved file content and advances 
   await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + boxB.height * 0.25, { steps: 8 });
   await page.mouse.up();
   await expect.poll(pathOrder).toEqual(["/pdk-a", "/pdk-b"]);
+  await expect(page.locator("#library-groups")).toHaveAttribute("aria-busy", "false");
+  await expect.poll(() => page.evaluate(() => window.viewer.doc.files.map((f) => f.text).join("\n"))).toContain("1k");
   await page.locator('.lib-group[data-group="path:/pdk-a"] .lib-act[title="Move down in PATH"]').click();
   await expect.poll(pathOrder).toEqual(["/pdk-b", "/pdk-a"]);
+  await expect(page.locator("#library-groups")).toHaveAttribute("aria-busy", "false");
+  await expect.poll(() => page.evaluate(() => window.viewer.doc.files.map((f) => f.text).join("\n"))).toContain("99k");
 
   // Reset PATH order via L3 Reset Order button (`path-order-path`) -> restores `/pdk-a` first (1k)!
   await page.locator('.lib-layer[data-layer="environment"] > .lib-layer-head .lib-order-btn').click();
   await page.locator('.lib-action-menu [data-action="path-order-path"]').click();
   await expect.poll(pathOrder).toEqual(["/pdk-a", "/pdk-b"]);
+  await expect(page.locator("#library-groups")).toHaveAttribute("aria-busy", "false");
   await expect.poll(() => page.evaluate(() => window.viewer.doc.files.map((f) => f.text).join("\n"))).toContain("1k");
 });
 
@@ -2259,6 +2284,30 @@ test("Dissolved and kind:session files show plain session rows without entry bad
   await expect(topRow.locator(".pool-open")).toHaveText("top.sp");
   await expect(topRow.locator(".pool-open")).toHaveAttribute("title", /Top Testbench/);
   await expect(sessionList.locator(".lib-mount-file button", { hasText: /^Exclude$/ })).toHaveCount(4);
+
+  // P0-1: Editing a non-current Session dependency (`models.lib`) must block Exclude and keep its unsaved draft & mount intact.
+  const modelsPath = await page.evaluate(async () => {
+    const { setText } = await import("./edits.js");
+    const modelsFile = window.viewer.doc.files.find((f) => f.path.endsWith("models.lib"));
+    setText(modelsFile.path, "* Unsaved models edit\nRm a 0 99k\n");
+    return modelsFile.path;
+  });
+  await sessionList.locator('.lib-mount-file[data-logical-path="models.lib"] button', { hasText: /^Exclude$/ }).click();
+  const blockDlg = page.locator("dialog.dialog[open]");
+  await expect(blockDlg).toBeVisible();
+  await expect(blockDlg).toContainText("models.lib");
+  await expect(blockDlg).toContainText("unsaved edits");
+  await blockDlg.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(blockDlg).toHaveCount(0);
+  await expect(sessionList.locator('.lib-mount-file[data-logical-path="models.lib"]')).toHaveCount(1);
+  const preservedDraft = await page.evaluate(async (p) => {
+    const { isDirty, textOf, discard } = await import("./edits.js");
+    const state = { dirty: isDirty(p), text: textOf(p) };
+    discard(p);
+    return state;
+  }, modelsPath);
+  expect(preservedDraft.dirty).toBe(true);
+  expect(preservedDraft.text).toContain("99k");
 
   // Exclude referenced files one by one: symbol file, included model file, and subckt target file all succeed cleanly!
   for (const lp of ["packages/amp_sym.rnl", "models.lib", "cells/amp_v1.sp"]) {
