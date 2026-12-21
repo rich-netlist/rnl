@@ -36,6 +36,9 @@ restrict candidates to JSON files.
 - The common detector recognizes Format 1 with a `files` array and Format 2 with a
   `units` object. The Viewer library-file probe recognizes 2 and 3, leaving legacy
   projects to the project reader. Reject unsupported versions.
+- Browser **Open File**, drag and drop, and folder discovery also look for
+  a `files` object. Include `"files": {}` in configuration-only or rules-only
+  patches so these entry points recognize them.
 - Field names are case-sensitive. Emit unique object keys. Unless stated otherwise,
   omitted optional lists and maps are empty, omitted scalars are unset and `null`
   is not a substitute for omission. Arrays of names or logical paths contain nonempty,
@@ -75,12 +78,15 @@ that library. The Viewer can offer an entry chooser, apply the initial location 
 ask once about display settings. Accepted display settings follow the mount, are
 restored on leaving it and reapplied on return. Build options are scoped to the mount.
 
-A `session` merges into the current session layer. Initial build choices, navigation
-and display are one-shot. The Viewer consumes this configuration on opening, including
-when display changes are declined. File and rule changes remain. **Dissolve** can move
-a library into the session with logical path remapping and collision handling. It
-preserves physical sources and trust. It does not rewrite netlist text. CLI inputs
-instead form one ordered chain of manifests in a single scope.
+A standalone `session` manifest merges into the current session layer. Opening a
+[`session` project ZIP](#offline-zip) **replaces** that layer and its overrides.
+Independently mounted libraries and their overrides survive. Initial build choices,
+navigation and display are one-shot. The Viewer consumes this configuration on opening,
+including when display changes are declined. File and rule changes remain.
+
+**Dissolve** can move a library into the session with logical path remapping and
+collision handling. It preserves physical sources, trust and netlist text.
+CLI inputs form one ordered chain of manifests in a single scope.
 
 Keep three keys separate when implementing a host.
 
@@ -106,11 +112,16 @@ by `meta`. Metadata grants no read permission.
 
 | Field inside `config` | Input | Behavior |
 | --- | --- | --- |
-| `file` | logical path | Show this declared file in the entry's context. Does not select the build root. |
+| `file` | logical path | Initial navigation target in the full Viewer. The CLI still builds the selected entry. |
 | `level` | string | Initial level title, including `"(top)"` for the top circuit. |
 | `autoInclude` | boolean | Enable automatic subcircuit lookup. |
 | `includeStd` | boolean | Request the implicit standard package according to the language rules. |
 | `display` | object | Proposed display preferences. |
+
+With `file` alone, the full Viewer navigates within the current document if possible.
+If the declared file is absent from that document and access is allowed, the Viewer
+opens it as another entry. With `level` set, `file` qualifies the level lookup.
+Embed uses only `level` for initial navigation and ignores `config.file`.
 
 Omit switches to inherit host defaults. The Viewer starts with both enabled
 unless the user changes their preferences. The engine returns `auto_include` and
@@ -141,7 +152,7 @@ physical file on a case-insensitive disk.
 | `src` | string | Physical location relative to the declaring manifest, or an absolute HTTPS URL where permitted. Absolute filesystem paths and drive paths are invalid. |
 | `member` | logical path | Member in the current ZIP. An accompanying HTTPS `src` records provenance only. |
 | `text` | string | Inline file contents, including line endings. Mutually exclusive with both `src` and `member`. |
-| `baseDir` | string | Override the directory for relative includes from this file. The empty string explicitly selects the declaring root. Canonical output uses `base_dir`. |
+| `baseDir` | string | Override the directory for relative includes and relative `path=` in `@USE-PACKAGE` and `@USE-ALIASES`. Canonical output uses `base_dir`. |
 | `sha256` | string | SHA-256 of the original bytes, exactly 64 hexadecimal digits, normalized to lowercase. |
 | `size` | unsigned 64-bit integer | Exact original byte count. Supply both integrity fields for portable distribution. |
 | `format` | nonempty string | Parser for this file only. Current names are `spice`, `spectre`, `rnl` and `text`. The manifest reader accepts a name, the build checks support. Omission selects detection. |
@@ -160,8 +171,9 @@ Source selection depends on the **declaring input**, including when applying a p
 - For a remote manifest, an implicit or relative source resolves under the URL's directory.
   A relative name cannot traverse parents. An explicit HTTPS URL may name another
   origin, subject to the host's network policy. Remote manifests cannot supply `text`.
-- In an archive, use `member`. Omission uses the logical path, and a relative `src`
-  alone can name a member. An absolute URL alone cannot supply archived bytes.
+- Portable [project ZIPs](#offline-zip) must specify `member` on every file.
+  The Rust reader also accepts the logical path as an implicit member or a relative
+  `src` alone as a member name. An absolute URL alone cannot supply archived bytes.
 - An inline message has no directory. Supply `text` or a permitted absolute HTTPS
   `src` for each file. Local user and agent inputs can also carry `text`.
 
@@ -170,6 +182,12 @@ When a physical locator and the logical layout differ, declare dependencies expl
 and use `baseDir` or redirects to remove ambiguity. A nonempty `baseDir` is anchored
 as a local relative directory for local inputs, otherwise as a logical directory.
 Do not use a physical filename as a redirect target.
+
+In the Rust reader, `"baseDir": ""` selects the declaring root. For local inputs
+this resolves to the manifest directory. For remote, archive and inline inputs
+the canonical value stays empty and the current Viewer omits it from the build
+request. An include of `dep.sp` from `tb/top.sp` may then look in `tb/` instead
+of the root. For portable output use a nonempty directory or an explicit redirect.
 
 ## Resolution
 
@@ -193,19 +211,25 @@ its own.
    the referring file's effective directory. Only a **bare filename** falls back to
    directory search. An include with directory components stays relative.
 2. Search eligible file-level `paths` first, then `pool` in order, scope-level
-   `paths` and finally permitted global search paths. The pool contributes individual files. Apply the same tier order to ordinary package lookup
-   by name, respecting package version selection. Load packages with the
-   package mechanism. A netlist include of a package raises `RNL9202`.
+   `paths` and finally permitted global search paths. The pool contributes individual files.
+   Ordinary package lookup follows the same tiers, filtering pool and directory
+   candidates by the `.rnl` suffix and preferring `NAME.rnl` within a group.
+   Without a requested version, the newest readable version across candidates wins.
+   Pool order cannot override a newer readable version. A netlist include of a
+   package raises `RNL9202`.
 3. For Auto Include, explicit bindings and definitions already in the design take
    precedence. Leave an unresolved master in `leaves` external. Otherwise, when enabled,
    consider the referring file's Auto Include paths first. The shared tier includes
-   pool files, catalog hints and scope Auto Include paths. Eligible global candidates
-   come last. Resolve a unique candidate in the first applicable tier. Multiple
-   matching definitions in a tier can be ambiguous even in an ordered pool.
+   pool files, catalog hints and scope Auto Include paths. The CLI searches eligible
+   global candidates in a separate last tier. The Viewer appends eligible global
+   paths to `scope_paths`, so their definitions compete in the shared tier.
+   Multiple matches in the first applicable tier can be ambiguous even in an
+   ordered pool.
 
-For deterministic exports, list all dependencies and include accurate `definitions`
-or omit the hints. Do not depend on repairing stale hints after ambiguity or on
-scanning an unlisted remote directory. Use an explicit binding for competing versions.
+**Declare accurate `definitions` for remote files that Auto Include must find.**
+The CLI skips uncached remote files when building the index, even if they are
+listed in `pool`. It can discover a name from a hint before fetching the selected
+file. List all dependencies and use an explicit binding for competing versions.
 
 ### Redirect tables
 
@@ -225,6 +249,10 @@ for the same operation. Further references in the destination have their own con
 | `package` | Package or alias package name | Path string, `{ "to": "p.rnl" }`, or `{ "versions": { "1.0": "old.rnl", "*": "p.rnl" } }`. Version targets are strings. |
 | `subckt` | Master name as called | Path string, a target object, or a nonempty ordered array of strings or target objects. A one-element array is equivalent to one target. |
 
+- Avoid leading `./` in both the netlist include and the redirect key. Rust keeps
+  the prefix while the Viewer strips every leading `./` from the key when building
+  the request. For example, use `.include "models.lib"` with key `models.lib`.
+  Writing `./models.lib` in both places can match in the CLI but miss in the Viewer.
 - `sections` and `versions` must be nonempty maps with nonempty keys. Do not combine
   either map with a direct `to`. An exact section or version wins over `"*"`. With
   no requested section or version, only the wildcard in a map matches. A missing
@@ -240,18 +268,21 @@ for the same operation. Further references in the destination have their own con
   bind an alias. Otherwise use the target's sole declared definition if there is
   exactly one, then fall back to the called master name. The definition must be
   in the target file itself. A definition in an included file alone is insufficient.
-- Target `symbol` and `label` override the destination file's defaults. A symbol
-  belongs to the resolved binding. Distinct files can use different symbols for
-  the same master name without sharing a global symbol assignment.
+- A target `symbol` overrides the file default and belongs to the resolved binding.
+  Distinct files can use different symbols for the same master without sharing a
+  global symbol assignment. The Rust resolver can inherit the file's `label`.
+  The Viewer forwards only each candidate's own `label` and its picker falls back
+  to `definition`. Give each variant an explicit `label`.
 - The **first candidate** (index 0) supplies the parent interface. Other candidates
   remain ordered choices for navigation. A broken primary fails without automatic fallback.
   Reading the parent needs only the selected interface of an instantiated binding.
   Other operations such as bundling a complete offline project may still need
   every candidate. Keep pin order and interface compatible across variants.
-- Use exact spellings. Master lookup prefers exact keys and permits ASCII case
-  folding where the dialect ignores case. SPICE ignores ASCII case. Spectre is
-  case-sensitive. Avoid case-only aliases. Do not case-fold file paths or package
-  and section keys to implement this rule.
+- Master lookup prefers exact keys. SPICE ignores ASCII case. Spectre is
+  case-sensitive by default and can switch with `insensitive=yes`. The Viewer
+  deduplicates binding keys by lowercased master within each referring scope,
+  so a second rule differing only in case can disappear even for Spectre.
+  Avoid case-only aliases. Keep file paths, package names and section keys exact.
 
 ## Validation and patches
 
@@ -387,21 +418,36 @@ Do not assume native fetcher limits or redirect behavior in a browser.
 
 ### Offline ZIP
 
-Package a **single scope**. Put a UTF-8 `rnl-project.json` at the archive root and
-give each file a distinct `member`, `sha256` and `size`. Integrity fields are optional
-in the general schema. Include both on every file for a verifiable offline export.
+Package a **single scope**. Put a UTF-8 `rnl-project.json` at the archive root.
+For portable output every file must have a distinct, explicit `member`. Omit
+`src` or supply an HTTPS provenance URL. When opening a `session` archive, the
+Web Viewer adds missing `member` fields and retains any relative `src`. That
+combination fails validation when the Viewer merges the new session layer.
+
+Include both `sha256` and `size` on every file for a verifiable offline export.
 Hash the uncompressed member bytes exactly, including any BOM and line endings.
 Include all selected entries and transitive dependencies, including symbols, packages
 and alternate targets needed offline. Preserve logical references when renaming ZIP
 members. Never rely on a recorded origin URL to repair a missing member.
 
-The native CLI reads ZIP32 stored or deflated members and verifies CRC-32. Avoid
-encryption, ZIP64, duplicate names and unsafe member paths. Limits are 5,000 project
-files and 1 GiB expanded project data, excluding the root manifest and directory
-entries. Each member including the manifest is limited to 256 MiB expanded. The
-local archive input ceiling adds 256 MiB for the manifest and 64 MiB for overhead
+The native CLI reads ZIP32 stored or deflated members and verifies CRC-32. It
+rejects a colon (`:`) or NUL anywhere in a member name. Encode non-ASCII names
+as UTF-8 and set ZIP general-purpose flag bit 11. The Viewer otherwise decodes
+names as Latin-1. Avoid encryption, ZIP64, duplicate names and unsafe member paths.
+The CLI allows 5,000 project files and 1 GiB of expanded project data, excluding
+the root manifest and directory entries. Each member including the manifest is
+limited to 256 MiB expanded. The local archive input ceiling adds 256 MiB for
+the manifest and 64 MiB for overhead
 to the 1 GiB budget. The Web Viewer has a 256 MiB project budget. The Viewer
 checks every listed member before mounting the project. Test the resulting ZIP offline.
+
+Opening a `session` ZIP (the default kind) clears the previous session and its
+overrides before loading the project. If the session merge fails, the Viewer
+restores the previous state. Independent mounts and their overrides remain intact.
+A `library` ZIP opens as a separate mount. Web keeps archive bytes in memory.
+Desktop and Local extract editable copies to the chosen directory. They set
+`src` to each extracted file's relative path and remove `member`, `sha256` and
+`size` from the local manifest. The original ZIP stays unchanged.
 
 ### CLI
 
@@ -424,8 +470,10 @@ A remote input is JSON. Supply a local file for a project ZIP.
 - `--manifest` is repeatable and incompatible with `--request`. It works with
   `check`, `dump`, `view`, `explain`, `groups`, `snapshot`, `render`, `problem`,
   `solve`, `preview`, `comments` and `catalog`.
-- `--entry` can select any declared logical file or a legacy Format 2 unit ID.
-  Otherwise the default build root is `entries[0]`. A build without either fails.
+- Select an entry with `--entry` or, on commands accepting it, positional `FILE`.
+  The two are mutually exclusive. A normalized logical path among `files` wins
+  over a legacy Format 2 unit ID of the same name. With neither selector the
+  default build root is `entries[0]`. A build without a selector or default fails.
   A package-only `catalog` can omit the entry. `config.file` and `config.level`
   never change the build root.
 - Entry format priority is `--format PATH=NAME`, `--dialect`, file `format`,
@@ -482,8 +530,11 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Handle `loaded` or `error` with the same `requestId`. An optional request ID is a
-nonempty string of at most 128 characters. Supply either `manifest` or `url`.
+The entire `open` message must fit in 64 MiB after JSON serialization and UTF-8
+encoding. Optional `entry` and `level` strings must each contain a non-whitespace
+character and fit in 1,024 UTF-16 code units before trimming. Handle `loaded` or
+`error` with the same `requestId`. An optional request ID is a nonempty string
+of at most 128 UTF-16 code units. Supply either `manifest` or `url`.
 For `manifest` use an absolute HTTPS URL string or a plain Format 3 object, never
 JSON text in a string. An object has no implicit file base. Use inline `text` or
 absolute HTTPS `src`. Embed creates a read-only isolated mount without global
