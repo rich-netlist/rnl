@@ -163,6 +163,22 @@ for (const platform of ['web', 'desktop']) {
   });
 }
 
+test('Color Scheme keeps its preview palette locked during live system theme switches until canceled', async ({page, viewer}) => {
+  await viewer.open('usage-inspector');
+  await open(page, 'web');
+  await box(page, 'component').fill('#112233');
+  await page.getByRole('button', {name:'Save', exact:true}).click();
+  await dialogGone(page);
+  await open(page, 'web');
+  await page.emulateMedia({colorScheme: 'dark'});
+  await expect(page.locator('#source')).toHaveCSS('background-color', rgb(defaults.background));
+  await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb('#112233'));
+  await page.getByRole('button', {name:'Cancel', exact:true}).click();
+  await dialogGone(page);
+  await expect(page.locator('#source')).toHaveCSS('background-color', rgb(darkDefaults.background));
+  await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb(darkDefaults.component));
+});
+
 for (const background of ['light', 'dark']) {
   test(`${background}: the second highlight colours a selected subcircuit on the drawing, not the netlist nor the zoom rectangle`, async ({page, viewer}, info) => {
     if (background === 'dark') await page.emulateMedia({colorScheme: 'dark'});

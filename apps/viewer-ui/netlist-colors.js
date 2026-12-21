@@ -101,6 +101,7 @@ export async function netlistColors() {
   if (appliedTheme !== theme) apply(effectivePalette(theme), { theme });
   busy = true;
   const draft = { ...current }, fields = [];
+  apply(draft, { theme, forceInline: true });
   try {
     const rows = document.createElement("div");
     rows.className = "netlist-colors";
@@ -171,5 +172,6 @@ export async function netlistColors() {
     }
   } finally {
     busy = false;
+    if (appliedTheme !== resolvedUiTheme()) apply(effectivePalette());
   }
 }
