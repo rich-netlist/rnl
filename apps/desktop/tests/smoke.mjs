@@ -239,6 +239,7 @@ function shown(page) {
       selected: o ? o.kind + " " + o.name : null,
       zoom: document.getElementById("zoom").textContent,
       sidebar: !document.getElementById("app").classList.contains("sidebar-hidden"),
+      sidebarRight: !document.getElementById("app").classList.contains("sidebar-right-hidden"),
     };
   })()`);
 }
@@ -513,16 +514,19 @@ async function drive(app, port, profile, t0, session) {
   chooseItem(app.pid, at("panel-netlist"));
   await until("the side panel to be shown", async () => (await shown(page)).sidebar, 10_000);
   await until("Netlist pane's check mark", () => checked("panel-netlist"), 10_000);
+  chooseItem(app.pid, at("panel-hierarchy"));
+  await until("Hierarchy check mark replaces Netlist on the left dock", () => checked("panel-hierarchy") && !checked("panel-netlist"), 10_000);
   chooseItem(app.pid, at("panel-symbol"));
-  await until("Symbol check mark", () => checked("panel-symbol") && !checked("panel-netlist"));
+  await until("Symbol check mark coexists with the left dock", async () => checked("panel-symbol") && checked("panel-hierarchy") && (await shown(page)).sidebarRight, 10_000);
   chooseItem(app.pid, at("panel-symbol"));
-  await until("Symbol stays checked when selected again", () => checked("panel-symbol"));
+  await until("Symbol stays checked when selected again", () => checked("panel-symbol"), 10_000);
   chooseItem(app.pid, at("panel-hide"));
-  await until("Hide disabled and every pane unchecked", () => {
+  await until("Hide disabled and every pane unchecked", async () => {
+    const state = await shown(page);
     const menu = nativeMenu(app.pid);
-    return !itemEnabled(app.pid, at("panel-hide")) &&
-      ["files", "netlist", "hierarchy", "symbol", "unplaced", "solve"].every(name => !find(menu, `panel-${name}`).item.checked);
-  });
+    return !state.sidebar && !state.sidebarRight && !itemEnabled(app.pid, at("panel-hide")) &&
+      ["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve", "comments"].every(name => !find(menu, `panel-${name}`).item.checked);
+  }, 10_000);
   chooseItem(app.pid, at("panel-netlist"));
   await until("Hide enabled again", () => checked("panel-netlist") && itemEnabled(app.pid, at("panel-hide")));
   await newWindowSmoke(app, page, at);

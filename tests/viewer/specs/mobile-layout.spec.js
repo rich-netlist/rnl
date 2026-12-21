@@ -452,7 +452,7 @@ test.describe("on a tablet upright", () => {
     await fingers.drag(await viewer.middle(handle), { x: at.x, y: 0 });
     expect((await box(page.locator("#canvas"))).height).toBeGreaterThanOrEqual(80);
     await fingers.drag(await viewer.middle(handle), { x: at.x, y: size.height - 1 });
-    await expect(page.locator(".view-tabs")).toBeVisible();
+    await expect(page.locator("#tabs-left")).toBeVisible();
     const lowest = await height();
     expect(lowest).toBeGreaterThanOrEqual(TARGET);
     // the next start has it

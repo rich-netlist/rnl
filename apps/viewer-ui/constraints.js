@@ -9,7 +9,7 @@ import { append, m, setAttr, setText, tr } from "./i18n.js";
 // interface is.
 
 import { clearSelection } from "./selection.js";
-import { setPane } from "./panels.js";
+import { showPane } from "./panels.js";
 import { current, doc } from "./state.js";
 import { revealLine } from "./text.js";
 import { highlightConstraint } from "./usages.js";
@@ -138,7 +138,7 @@ function rowElement(row, levelIndex) {
     setAttr(where, "aria-label", m("Show in the netlist"));
     where.addEventListener("click", (e) => {
       e.stopPropagation();
-      setPane("netlist");
+      showPane("netlist", { focus: false });
       revealLine(row.at.file_index, row.at.line, true);
     });
     append(detail, where);

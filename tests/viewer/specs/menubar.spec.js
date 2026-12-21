@@ -171,7 +171,12 @@ test.describe("on the web", () => {
 
     // on an empty place of the drawing, on a symbol, and a drag: no selection changes, no view moves
     for (const act of [
-      async () => { const p = await viewer.empty(); await page.mouse.click(p.x, p.y); },
+      async () => {
+        const c = await page.locator("#canvas").boundingBox();
+        const m = await list(page, "View").boundingBox();
+        const x = Math.min(c.x + c.width - 80, Math.max(c.x + c.width / 2, m.x + m.width + 12));
+        await page.mouse.click(x, c.y + c.height - 20);
+      },
       () => viewer.click("X1"),
       async () => { const p = await viewer.where("X1"); await viewer.drag(p, { x: p.x + 80, y: p.y + 30 }); },
     ]) {
@@ -373,8 +378,10 @@ test.describe("on the web", () => {
     await viewer.menuTitle("View").hover();
     await entry(page, "Grid").hover();
     await expect(grid).toBeVisible();
-    const p = await viewer.empty();
-    await page.mouse.click(p.x, p.y);
+    const c = await page.locator("#canvas").boundingBox();
+    const g = await grid.boundingBox();
+    const x = Math.min(c.x + c.width - 80, Math.max(c.x + c.width / 2, g.x + g.width + 12));
+    await page.mouse.click(x, c.y + c.height - 20);
     await expect(shown).toHaveCount(0);
   });
 

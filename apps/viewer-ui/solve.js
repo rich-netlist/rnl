@@ -462,7 +462,7 @@ function line(cls, parts, at) {
     li.addEventListener("click", async () => {
       // the line is one of the preview's texts: shown again first, when another file visited from it is shown
       if (!previewShown() && shown && !(await openSource(shown.source, false, undefined, false, { path: [] }))) return;
-      setPane("netlist");
+      showPane("netlist", { focus: false });
       revealLine(at.file_index, at.line, true);
     });
   }

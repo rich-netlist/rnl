@@ -8,7 +8,7 @@ import { setPathText } from "./source-path.js";
 import { isDark, mutedColour } from "./background.js";
 import { objectUsages, relatedUsages } from "./usage-table.js";
 import { FRAME_STEP, frameSteps, TITLE_ROW, titleRows } from "./frame-layout.js";
-import { setPane } from "./panels.js";
+import { showPane } from "./panels.js";
 import { revealLine } from "./text.js";
 import { constraintBox } from "./constraint-box.js";
 import { paintOrigins, startOrigins } from "./origins.js";
@@ -418,7 +418,7 @@ function renderDetail() {
       append(detail, objectUsages(doc, selected, {
         select: (usage) => select(usage, "usage"),
         hover: highlightUsage,
-        reveal: (file, line) => { setPane("netlist"); revealLine(file, line, true); },
+        reveal: (file, line) => { showPane("netlist", { focus: false }); revealLine(file, line, true); },
       }));
       return;
     }

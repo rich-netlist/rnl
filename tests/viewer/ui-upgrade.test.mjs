@@ -60,11 +60,20 @@ test("dockWidths always guarantees DRAWING_MIN canvas width across wide, tight, 
   assert.ok(l2 >= SIDEBAR_MIN && r2 >= SIDEBAR_MIN);
   assert.ok(1050 - l2 - r2 - 2 * SPLITTER_WIDTH >= DRAWING_MIN);
 
-  // Single left open with collapsed right rail reserves rail + splitter + DRAWING_MIN.
-  const [l3, r3] = dockWidths(1200, 1100, 320, { leftOpen: true, rightOpen: false, rightRail: true });
-  assert.equal(r3, 0);
-  assert.ok(l3 <= 1200 * 0.75);
-  assert.ok(1200 - l3 - SPLITTER_WIDTH - RAIL_WIDTH >= DRAWING_MIN);
+  // Single left or right open allows dragging up to 75% (without snapping back to 45%) while keeping DRAWING_MIN.
+  const [l3, r3] = dockWidths(1200, 750, 320, { leftOpen: true, rightOpen: false, rightRail: true });
+  assert.deepEqual([l3, r3], [750, 0]);
+  const [l4, r4] = dockWidths(1200, 1100, 320, { leftOpen: true, rightOpen: false, rightRail: true });
+  assert.equal(r4, 0);
+  assert.ok(l4 <= 1200 * 0.75);
+  assert.ok(1200 - l4 - SPLITTER_WIDTH - RAIL_WIDTH >= DRAWING_MIN);
+  const [l5, r5] = dockWidths(1200, 420, 750, { leftOpen: false, rightOpen: true, leftRail: true });
+  assert.deepEqual([l5, r5], [0, 750]);
+
+  // Dual open caps each side consistently at 45%.
+  const [l6, r6] = dockWidths(1200, 750, 260, { leftOpen: true, rightOpen: true });
+  assert.equal(l6, Math.floor(1200 * 0.45));
+  assert.equal(r6, 260);
 
   // Both collapsed returns [0, 0].
   assert.deepEqual(dockWidths(1200, 420, 320, { leftOpen: false, rightOpen: false, leftRail: true, rightRail: true }), [0, 0]);

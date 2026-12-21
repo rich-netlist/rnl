@@ -14,7 +14,7 @@ import { shell } from "./shell.js";
 import { current, doc } from "./state.js";
 import { canChooseCommentTarget, chooseCommentTarget, commentTarget } from "./comment-files.js";
 import { hasSketchDrafts, selectSketch, sketchState } from "./comment-sketch.js";
-import { setPane, showPane } from "./panels.js";
+import { showPane } from "./panels.js";
 import { revealLine } from "./text.js";
 import { span } from "./util.js";
 
@@ -342,7 +342,7 @@ function entryMenu(c, thread, card, entry, { inlineDelete = false } = {}) {
       : { label: m("Resolve"), run: () => write(card, { op: { op: "set-status", id: c.id, status: "resolved" }, file: c.file }) });
   }
   items.push({ label: m`Show in the netlist (${c.file.split(/[\\/]/).pop()}:${c.line})`, run: () => {
-    setPane("netlist");
+    showPane("netlist", { focus: false });
     revealLine(c.file_index, c.line, true);
   } });
   if (!inlineDelete) items.push("-", { label: m("Delete"), danger: true, run: () => removeThread(c, thread, card) });

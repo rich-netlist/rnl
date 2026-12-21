@@ -69,6 +69,7 @@ const TREE_MIN = 100;
 let docks = { left: DEFAULT_DOCKS.left.slice(), right: DEFAULT_DOCKS.right.slice() };
 let active = { left: "netlist", right: "symbol" };
 let expanded = { left: true, right: window.innerWidth > NARROW_DUAL_WIDTH };
+let lastExpandedSide = "left";
 let wantedWidth = { left: defaultSidebarWidth(), right: defaultRightSidebarWidth() };
 let problemsWanted = 180;
 let justDraggedTab = false;
@@ -266,12 +267,19 @@ function setSideExpanded(side, shown, { persist = true } = {}) {
   if (want && availableTabs(side).length === 0) return;
   const wasOpen = expanded[side];
   expanded[side] = want;
-  if (want && !singleDockMode() && narrowDual()) {
-    const other = side === "left" ? "right" : "left";
-    expanded[other] = false;
+  const other = side === "left" ? "right" : "left";
+  let collapsedOther = false;
+  if (want) {
+    lastExpandedSide = side;
+    if (!singleDockMode() && narrowDual() && expanded[other]) {
+      expanded[other] = false;
+      collapsedOther = true;
+    }
   }
   if (persist && !onPhone()) {
     save(side === "left" ? "sidebar-shown" : "sidebar-right-shown", expanded[side]);
+    if (want) save("sidebar-last-side", side);
+    if (collapsedOther) save(other === "left" ? "sidebar-shown" : "sidebar-right-shown", false);
   }
   renderDocks();
   if (expanded[side] && active[side]) {
@@ -355,8 +363,13 @@ export function movePane(name, toSide = null) {
     save(moved.fromSide === "left" ? "sidebar-shown" : "sidebar-right-shown", false);
   }
   expanded[moved.toSide] = true;
-  if (narrowDual()) expanded[moved.fromSide] = false;
+  lastExpandedSide = moved.toSide;
+  if (narrowDual()) {
+    expanded[moved.fromSide] = false;
+    save(moved.fromSide === "left" ? "sidebar-shown" : "sidebar-right-shown", false);
+  }
   save(moved.toSide === "left" ? "sidebar-shown" : "sidebar-right-shown", true);
+  save("sidebar-last-side", moved.toSide);
   if (name !== "solve") save(moved.toSide === "left" ? "side-pane" : "side-pane-right", name);
   if (active[moved.fromSide] && active[moved.fromSide] !== "solve") {
     save(moved.fromSide === "left" ? "side-pane" : "side-pane-right", active[moved.fromSide]);
@@ -389,6 +402,7 @@ export function restorePanels() {
     ? savedRightPane
     : (docks.right.includes("symbol") ? "symbol" : (availableTabs("right")[0] ?? null));
 
+  lastExpandedSide = load("sidebar-last-side", "left") === "right" ? "right" : "left";
   expanded.left = onPhone() ? false : load("sidebar-shown", true);
   const defaultRightOpen = !singleDockMode() && !narrowDual();
   const savedRightShown = load("sidebar-right-shown", null);
@@ -396,7 +410,8 @@ export function restorePanels() {
     ? false
     : (savedRightShown === null ? defaultRightOpen : Boolean(savedRightShown));
   if (!singleDockMode() && narrowDual() && expanded.left && expanded.right) {
-    expanded.right = false;
+    if (lastExpandedSide === "right") expanded.left = false;
+    else expanded.right = false;
   }
 
   setProblemsHeight(load("problems-height", 180));
@@ -467,10 +482,11 @@ export function setSidebarWidth(px) {
   if (singleDockMode() || embedded()) return px;
   const extra = (expanded.left ? SPLITTER_WIDTH : RAIL_WIDTH) + (expanded.right ? SPLITTER_WIDTH : RAIL_WIDTH);
   const other = expanded.right ? sidebarRight.getBoundingClientRect().width : 0;
+  const ratio = expanded.right ? 0.45 : 0.75;
   const maxW = Math.max(
     SIDEBAR_MIN,
     Math.min(
-      Math.floor(window.innerWidth * 0.75),
+      Math.floor(window.innerWidth * ratio),
       Math.floor(window.innerWidth - DRAWING_MIN - extra - other),
     ),
   );
@@ -485,10 +501,11 @@ export function setRightSidebarWidth(px) {
   if (singleDockMode() || embedded()) return px;
   const extra = (expanded.left ? SPLITTER_WIDTH : RAIL_WIDTH) + (expanded.right ? SPLITTER_WIDTH : RAIL_WIDTH);
   const other = expanded.left ? sidebar.getBoundingClientRect().width : 0;
+  const ratio = expanded.left ? 0.45 : 0.75;
   const maxW = Math.max(
     SIDEBAR_MIN,
     Math.min(
-      Math.floor(window.innerWidth * 0.75),
+      Math.floor(window.innerWidth * ratio),
       Math.floor(window.innerWidth - DRAWING_MIN - extra - other),
     ),
   );
@@ -542,6 +559,17 @@ lowPhone.addEventListener("change", () => {
   if (!embedded()) setProblems(lowPhone.matches ? false : load("problems-shown", true), false);
 });
 window.addEventListener("language-changed", syncRailLabels);
+window.addEventListener("viewer-minimal", () => {
+  syncPanelCommands();
+  if (!app.classList.contains("minimal")) {
+    applyDockWidths();
+    fitProblems();
+    if (isPaneVisible("netlist")) {
+      refreshSource();
+      revealPending();
+    }
+  }
+});
 layOut();
 requestAnimationFrame(layOut);
 // until the handle is dragged, the first height follows the page as it settles and as it is resized
@@ -652,7 +680,7 @@ document.addEventListener("pointerdown", (e) => {
   };
 });
 
-document.addEventListener("pointermove", (e) => {
+window.addEventListener("pointermove", (e) => {
   const d = tabDrag;
   if (!d || d.id !== e.pointerId) return;
   if (!d.started && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return;
@@ -687,9 +715,9 @@ document.addEventListener("pointermove", (e) => {
   d.hot = inHeader || inRail;
   dockTarget.classList.toggle("hot", d.hot);
   rail.classList.toggle("drop-hot", Boolean(d.hot && !rail.hidden));
-});
+}, { capture: true });
 
-document.addEventListener("pointerup", (e) => {
+window.addEventListener("pointerup", (e) => {
   const d = tabDrag;
   if (!d || d.id !== e.pointerId) return;
   const { started, hot, pane, toSide } = d;
@@ -699,15 +727,15 @@ document.addEventListener("pointerup", (e) => {
     setTimeout(() => { justDraggedTab = false; }, 0);
     if (hot) movePane(pane, toSide);
   }
-});
+}, { capture: true });
 window.addEventListener("blur", cancelTabDrag);
-document.addEventListener("pointercancel", cancelTabDrag);
-document.addEventListener("keydown", (e) => {
+window.addEventListener("pointercancel", cancelTabDrag, { capture: true });
+window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && tabDrag) {
     cancelTabDrag();
     e.preventDefault();
   }
-});
+}, { capture: true });
 
 // Dock controls & tab handlers
 $("hide-sidebar").addEventListener("click", () => setSidebar(false));

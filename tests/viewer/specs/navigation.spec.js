@@ -30,6 +30,7 @@ const cases = [
   } },
   { name: "path overflow menu", level: "block", setup: async (p, v) => {
     for (const name of ["XK1", "XB2", "XC1", "XL2"]) await down(p, v, name);
+    await p.keyboard.press("Control+Shift+B");
     const split = await v.middle(p.locator("#vsplit"));
     await v.drag(split, { x: 1199, y: split.y });
     await p.locator("#level-path .crumb-more").click();

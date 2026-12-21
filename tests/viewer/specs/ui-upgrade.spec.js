@@ -108,14 +108,45 @@ test("dual sidebars support edge rails, button & drag relocation, empty-side col
   await expect(page.locator("#sidebar")).toBeVisible();
   await expect(page.locator("#sidebar #tab-netlist")).toBeVisible();
 
-  // Digit shortcuts open each panel on its owning side.
+  // Single-side drag above 45% stays wide across tab switches (never snaps back to 45%).
+  await page.evaluate(() => window.viewer.movePane("hierarchy", "left"));
   await page.keyboard.press("Control+Shift+B");
   await expect(page.locator("#sidebar-right")).toBeHidden();
+  const split = await page.locator("#vsplit").boundingBox();
+  await page.mouse.move(split.x + split.width / 2, split.y + split.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(760, split.y + split.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const wideW = Math.round((await page.locator("#sidebar").boundingBox()).width);
+  expect(wideW).toBeGreaterThanOrEqual(740);
+  await page.locator("#tab-hierarchy").click();
+  await page.locator("#tab-netlist").click();
+  expect(Math.round((await page.locator("#sidebar").boundingBox()).width)).toBe(wideW);
+
+  // Capture-phase pointerup cleanup clears drag ghost even if target calls stopPropagation().
+  await page.evaluate(() => {
+    const trap = document.createElement("button");
+    trap.id = "drag-stop-prop-trap";
+    trap.style.cssText = "position:fixed;left:620px;top:360px;width:60px;height:40px;z-index:20;";
+    trap.addEventListener("pointerup", (e) => e.stopPropagation());
+    document.body.append(trap);
+  });
+  const dragStart = await page.locator("#sidebar #tab-netlist").boundingBox();
+  await page.mouse.move(dragStart.x + dragStart.width / 2, dragStart.y + dragStart.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(650, 380, { steps: 6 });
+  await expect(page.locator("#dock-ghost")).toBeVisible();
+  await page.mouse.up();
+  await expect(page.locator("#dock-ghost")).toBeHidden();
+  await expect(page.locator("#dock-target")).toBeHidden();
+  await page.evaluate(() => document.getElementById("drag-stop-prop-trap")?.remove());
+
+  // Digit shortcuts open each panel on its owning side.
   await page.keyboard.press("4"); // Symbol lives on right
   await expect(page.locator("#sidebar-right")).toBeVisible();
   await expect(page.locator("#pane-symbol")).toBeVisible();
 
-  // Narrow desktop (<= 1024px) allows at most one expanded sidebar and preserves >= 280px canvas width.
+  // Narrow desktop (<= 1024px) allows at most one expanded sidebar, persists the active side across reload, and preserves >= 280px canvas width.
   await page.setViewportSize({ width: 900, height: 700 });
   await expect(page.locator("#sidebar-right")).toBeHidden();
   await expect(page.locator("#sidebar")).toBeVisible();
@@ -124,6 +155,37 @@ test("dual sidebars support edge rails, button & drag relocation, empty-side col
   await expect(page.locator("#sidebar-right")).toBeVisible();
   await expect(page.locator("#sidebar")).toBeHidden();
   expect((await page.locator("#canvas").boundingBox()).width).toBeGreaterThanOrEqual(280);
+  expect(await viewer.stored("sidebar-shown")).toBe(false);
+  expect(await viewer.stored("sidebar-right-shown")).toBe(true);
+  await viewer.open("04-hierarchy", { platform: "desktop" });
+  await expect(page.locator("#sidebar-right")).toBeVisible();
+  await expect(page.locator("#sidebar")).toBeHidden();
+});
+
+test("cross-dock source jump expands collapsed Netlist dock and exiting Minimal mode restores checks and pending reveal", async ({ page, viewer }) => {
+  // P1-1: Clicking an unplaced item on the right dock while left dock is collapsed expands Netlist and flashes its line.
+  await viewer.open("unplaced", { platform: "desktop" });
+  await page.keyboard.press("Control+B");
+  await expect(page.locator("#sidebar")).toBeHidden();
+  await page.keyboard.press("6");
+  await expect(page.locator("#pane-unplaced")).toBeVisible();
+  await page.locator("#unplaced-list .unplaced-row").filter({ has: page.locator(".name", { hasText: /^M1$/ }) }).click();
+  await expect(page.locator("#sidebar")).toBeVisible();
+  await expect(page.locator("#pane-netlist")).toBeVisible();
+  await expect(page.locator("#source .ln.flash")).toHaveCount(1);
+
+  // P2-3: Exiting Minimal mode restores panel check marks and flushes pending source reveals.
+  await viewer.open("04-hierarchy", { platform: "desktop" });
+  await page.locator("#source").evaluate((el) => { el.scrollTop = 0; });
+  await page.keyboard.press("m");
+  await expect(page.locator("#app")).toHaveClass(/\bminimal\b/);
+  expect(await page.evaluate(() => window.viewer.checked("panel-netlist"))).toBe(false);
+  await viewer.click("X2");
+  await page.keyboard.press("m");
+  await expect(page.locator("#app")).not.toHaveClass(/\bminimal\b/);
+  expect(await page.evaluate(() => window.viewer.checked("panel-netlist"))).toBe(true);
+  await expect(page.locator("#source .hl-line")).toContainText("X2");
+  expect(await viewer.within(viewer.line(54))).toBe(true);
 });
 
 test("full-mode vertical floating toolbar works, stays non-overlapping in Minimal mode, and is absent in Embed", async ({ page, viewer }) => {
@@ -177,6 +239,8 @@ test("full-mode vertical floating toolbar works, stays non-overlapping in Minima
   await expect(page.locator("#viewer-toolbar")).toBeVisible();
   await expect(page.locator(".minimal-toolbar")).toBeHidden();
   await expect(page.locator(".canvas-toolbar:visible")).toHaveCount(1);
+  // Solve progress host sits clear of the top-right floating toolbar.
+  expect(await page.locator("#solve-progress-host").evaluate((el) => getComputedStyle(el).right)).toBe("48px");
 });
 
 test("View > Theme and View > Background are strictly decoupled across all 4 combinations and agent settings", async ({ page, viewer }) => {
@@ -192,6 +256,7 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
       uiPanel: root.getPropertyValue("--panel").trim(),
       canvasBg: body.getPropertyValue("--drawing-background").trim(),
       drawingInk: body.getPropertyValue("--drawing-ink").trim(),
+      drawingAccent: body.getPropertyValue("--drawing-accent").trim(),
     };
   });
 
@@ -217,10 +282,10 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
   let c = await readColors();
   expect(c).toMatchObject({ dataTheme: "light", dataBg: "light", uiBg: "#f4f4f2", canvasBg: "#ffffff", drawingInk: "#1d1d1f" });
 
-  // 2. Dark UI + Light Canvas (critical contrast regression check: --drawing-ink MUST remain dark!)
+  // 2. Dark UI + Light Canvas (critical contrast regression check: --drawing-ink and --drawing-accent MUST stay dark!)
   await pickTheme("theme-dark");
   c = await readColors();
-  expect(c).toMatchObject({ dataTheme: "dark", dataBg: "light", uiBg: "#1f1f22", canvasBg: "#ffffff", drawingInk: "#1d1d1f" });
+  expect(c).toMatchObject({ dataTheme: "dark", dataBg: "light", uiBg: "#1f1f22", canvasBg: "#ffffff", drawingInk: "#1d1d1f", drawingAccent: "#14345c" });
 
   // 3. Light UI + Dark Canvas
   await pickTheme("theme-light");
@@ -231,6 +296,7 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
   expect(c.uiBg).toBe("#f4f4f2");
   expect(c.canvasBg).toBe("#18181c");
   expect(c.drawingInk).not.toBe("#1d1d1f");
+  expect(c.drawingAccent).toBe("#8fb4e6");
 
   // 4. Dark UI + Dark Canvas
   await pickTheme("theme-dark");
@@ -260,6 +326,26 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
   expect((await readColors()).uiBg).toBe("#1f1f22");
   await page.emulateMedia({ colorScheme: "light" });
   expect((await readColors()).uiBg).toBe("#f4f4f2");
+
+  // In-canvas links (.empty .solve-link and .canvas .old-version-link) follow drawing background, not UI theme.
+  await pickTheme("theme-dark");
+  await pickBackground("background-light");
+  const linkColors = () => page.evaluate(() => {
+    const empty = document.getElementById("empty");
+    const a = document.createElement("button");
+    a.className = "solve-link";
+    const b = document.createElement("a");
+    b.className = "old-version-link";
+    empty.append(a, b);
+    const res = { solveLink: getComputedStyle(a).color, oldLink: getComputedStyle(b).color };
+    a.remove();
+    b.remove();
+    return res;
+  });
+  expect(await linkColors()).toEqual({ solveLink: "rgb(20, 52, 92)", oldLink: "rgb(20, 52, 92)" });
+  await pickTheme("theme-light");
+  await pickBackground("background-dark");
+  expect(await linkColors()).toEqual({ solveLink: "rgb(143, 180, 230)", oldLink: "rgb(143, 180, 230)" });
 });
 
 test("capture 4 visual verification screenshots when RNL_UI_UPGRADE_SHOTS is set", async ({ page, viewer }) => {
