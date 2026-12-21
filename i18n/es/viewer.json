@@ -1225,5 +1225,16 @@
   "Move to left": "Mover a la izquierda",
   "&Theme": "T&ema",
   "S&ystem": "&Sistema",
-  "Show Right Side Panel": "Mostrar panel lateral derecho"
+  "Show Right Side Panel": "Mostrar panel lateral derecho",
+  "Remote Resource Error": "Error de recurso remoto",
+  "Some remote dependencies could not be loaded:": "No se pudieron cargar algunas dependencias remotas:",
+  "Could not load {0}.": "No se pudo cargar {0}.",
+  "URL: {0}": "URL: {0}",
+  "Error: {0}": "Error: {0}",
+  "Reason: {0}": "Motivo: {0}",
+  "Unknown network error.": "Error de red desconocido.",
+  "Cannot exclude {0}: it has unsaved edits. Save or discard edits first.": "No se puede excluir {0}: tiene cambios sin guardar. Guarda o descarta los cambios primero.",
+  "Could not rebuild after excluding {0}.": "No se pudo reconstruir tras excluir {0}.",
+  "Move Up": "Subir",
+  "Move Down": "Bajar"
 }

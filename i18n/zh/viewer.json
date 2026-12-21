@@ -1225,5 +1225,16 @@
   "Move to left": "移至左侧边栏",
   "&Theme": "主题(&T)",
   "S&ystem": "跟随系统(&Y)",
-  "Show Right Side Panel": "显示右侧边栏"
+  "Show Right Side Panel": "显示右侧边栏",
+  "Remote Resource Error": "远程资源错误",
+  "Some remote dependencies could not be loaded:": "部分远程依赖项无法加载：",
+  "Could not load {0}.": "无法加载 {0}。",
+  "URL: {0}": "URL：{0}",
+  "Error: {0}": "错误：{0}",
+  "Reason: {0}": "原因：{0}",
+  "Unknown network error.": "未知网络错误。",
+  "Cannot exclude {0}: it has unsaved edits. Save or discard edits first.": "无法排除 {0}：其中含有未保存的编辑。请先保存或放弃编辑。",
+  "Could not rebuild after excluding {0}.": "排除 {0} 后无法重新构建。",
+  "Move Up": "上移",
+  "Move Down": "下移"
 }

@@ -1225,5 +1225,16 @@
   "Move to left": "Déplacer à gauche",
   "&Theme": "T&hème",
   "S&ystem": "S&ystème",
-  "Show Right Side Panel": "Afficher le panneau latéral droit"
+  "Show Right Side Panel": "Afficher le panneau latéral droit",
+  "Remote Resource Error": "Erreur de ressource distante",
+  "Some remote dependencies could not be loaded:": "Certaines dépendances distantes n’ont pas pu être chargées :",
+  "Could not load {0}.": "Impossible de charger {0}.",
+  "URL: {0}": "URL : {0}",
+  "Error: {0}": "Erreur : {0}",
+  "Reason: {0}": "Motif : {0}",
+  "Unknown network error.": "Erreur réseau inconnue.",
+  "Cannot exclude {0}: it has unsaved edits. Save or discard edits first.": "Impossible d’exclure {0} : ce fichier comporte des modifications non enregistrées. Enregistrez ou annulez d’abord les modifications.",
+  "Could not rebuild after excluding {0}.": "Impossible de reconstruire après l’exclusion de {0}.",
+  "Move Up": "Monter",
+  "Move Down": "Descendre"
 }
