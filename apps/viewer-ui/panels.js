@@ -261,6 +261,15 @@ function renderDocks() {
   showPage();
 }
 
+function enforceNarrowDock() {
+  if (!singleDockMode() && narrowDual() && expanded.left && expanded.right) {
+    if (lastExpandedSide === "right") expanded.left = false;
+    else expanded.right = false;
+    return true;
+  }
+  return false;
+}
+
 function setSideExpanded(side, shown, { persist = true } = {}) {
   if (side === "right" && singleDockMode()) return;
   const want = Boolean(shown);
@@ -268,18 +277,16 @@ function setSideExpanded(side, shown, { persist = true } = {}) {
   const wasOpen = expanded[side];
   expanded[side] = want;
   const other = side === "left" ? "right" : "left";
-  let collapsedOther = false;
   if (want) {
     lastExpandedSide = side;
     if (!singleDockMode() && narrowDual() && expanded[other]) {
       expanded[other] = false;
-      collapsedOther = true;
     }
   }
   if (persist && !onPhone()) {
-    save(side === "left" ? "sidebar-shown" : "sidebar-right-shown", expanded[side]);
+    save("sidebar-shown", expanded.left);
+    if (!singleDockMode()) save("sidebar-right-shown", expanded.right);
     if (want) save("sidebar-last-side", side);
-    if (collapsedOther) save(other === "left" ? "sidebar-shown" : "sidebar-right-shown", false);
   }
   renderDocks();
   if (expanded[side] && active[side]) {
@@ -409,10 +416,7 @@ export function restorePanels() {
   expanded.right = singleDockMode()
     ? false
     : (savedRightShown === null ? defaultRightOpen : Boolean(savedRightShown));
-  if (!singleDockMode() && narrowDual() && expanded.left && expanded.right) {
-    if (lastExpandedSide === "right") expanded.left = false;
-    else expanded.right = false;
-  }
+  enforceNarrowDock();
 
   setProblemsHeight(load("problems-height", 180));
   setProblems(lowPhone.matches ? false : load("problems-shown", true), !lowPhone.matches);
@@ -551,7 +555,7 @@ phone.addEventListener("change", () => {
   if (!singleDockMode()) {
     const savedRight = load("sidebar-right-shown", null);
     expanded.right = savedRight === null ? !narrowDual() : Boolean(savedRight);
-    if (narrowDual() && expanded.left && expanded.right) expanded.right = false;
+    enforceNarrowDock();
   }
   layOut();
 });
@@ -638,12 +642,8 @@ window.addEventListener("resize", () => {
   if (upright.matches && expanded.left) {
     setPanelHeight(sidebar.getBoundingClientRect().height);
   } else if (!singleDockMode() && !embedded()) {
-    if (narrowDual() && expanded.left && expanded.right) {
-      expanded.right = false;
-      renderDocks();
-    } else {
-      applyDockWidths();
-    }
+    if (enforceNarrowDock()) renderDocks();
+    else applyDockWidths();
   }
   fitProblems();
   if (!hierarchyPane.hidden) setIndexHeight($("index-section").getBoundingClientRect().height);

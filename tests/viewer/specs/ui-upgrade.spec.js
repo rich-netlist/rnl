@@ -146,11 +146,22 @@ test("dual sidebars support edge rails, button & drag relocation, empty-side col
   await expect(page.locator("#sidebar-right")).toBeVisible();
   await expect(page.locator("#pane-symbol")).toBeVisible();
 
-  // Narrow desktop (<= 1024px) allows at most one expanded sidebar, persists the active side across reload, and preserves >= 280px canvas width.
+  // Narrow desktop (<= 1024px) preserves the last active side on resize, keeps both hidden if collapsed and reloaded, and enforces >= 280px canvas width.
   await page.setViewportSize({ width: 900, height: 700 });
-  await expect(page.locator("#sidebar-right")).toBeHidden();
-  await expect(page.locator("#sidebar")).toBeVisible();
+  await expect(page.locator("#sidebar-right")).toBeVisible();
+  await expect(page.locator("#sidebar")).toBeHidden();
   expect((await page.locator("#canvas").boundingBox()).width).toBeGreaterThanOrEqual(280);
+  await page.locator("#hide-sidebar-right").click();
+  await expect(page.locator("#sidebar-right")).toBeHidden();
+  await expect(page.locator("#sidebar")).toBeHidden();
+  expect(await viewer.stored("sidebar-shown")).toBe(false);
+  expect(await viewer.stored("sidebar-right-shown")).toBe(false);
+  await viewer.open("04-hierarchy", { platform: "desktop" });
+  await expect(page.locator("#sidebar-right")).toBeHidden();
+  await expect(page.locator("#sidebar")).toBeHidden();
+  await page.locator("#rail-left").click();
+  await expect(page.locator("#sidebar")).toBeVisible();
+  await expect(page.locator("#sidebar-right")).toBeHidden();
   await page.locator("#rail-right").click();
   await expect(page.locator("#sidebar-right")).toBeVisible();
   await expect(page.locator("#sidebar")).toBeHidden();
@@ -162,7 +173,7 @@ test("dual sidebars support edge rails, button & drag relocation, empty-side col
   await expect(page.locator("#sidebar")).toBeHidden();
 });
 
-test("cross-dock source jump expands collapsed Netlist dock and exiting Minimal mode restores checks and pending reveal", async ({ page, viewer }) => {
+test("cross-dock source jump, narrow solve preview close, and exiting Minimal mode restore docks cleanly", async ({ page, viewer }) => {
   // P1-1: Clicking an unplaced item on the right dock while left dock is collapsed expands Netlist and flashes its line.
   await viewer.open("unplaced", { platform: "desktop" });
   await page.keyboard.press("Control+B");
@@ -174,8 +185,32 @@ test("cross-dock source jump expands collapsed Netlist dock and exiting Minimal 
   await expect(page.locator("#pane-netlist")).toBeVisible();
   await expect(page.locator("#source .ln.flash")).toHaveCount(1);
 
+  // P1-1 (solve preview): On 900x700 closing a visible Solve preview expands Netlist; closing while Solve is collapsed does not hijack Library.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await viewer.open("T4-miller-conflicts", { platform: "desktop" });
+  await page.keyboard.press("F9");
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"));
+  await expect(page.locator("#sidebar-right")).toBeVisible();
+  await expect(page.locator("#pane-solve")).toBeVisible();
+  await expect(page.locator("#sidebar")).toBeHidden();
+  await page.locator("#preview-close").click();
+  await expect(page.locator("#sidebar")).toBeVisible();
+  await expect(page.locator("#pane-netlist")).toBeVisible();
+
+  await page.keyboard.press("F9");
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"));
+  await page.keyboard.press("1"); // Opens Library on left, collapsing right dock (Solve stays selected but hidden)
+  await expect(page.locator("#pane-files")).toBeVisible();
+  await expect(page.locator("#sidebar-right")).toBeHidden();
+  await page.locator("#preview-close").click();
+  await expect(page.locator("#pane-files")).toBeVisible();
+  await expect(page.locator("#pane-netlist")).toBeHidden();
+  await page.setViewportSize({ width: 1200, height: 800 });
+
   // P2-3: Exiting Minimal mode restores panel check marks and flushes pending source reveals.
   await viewer.open("04-hierarchy", { platform: "desktop" });
+  await page.keyboard.press("2");
+  await expect(page.locator("#pane-netlist")).toBeVisible();
   await page.locator("#source").evaluate((el) => { el.scrollTop = 0; });
   await page.keyboard.press("m");
   await expect(page.locator("#app")).toHaveClass(/\bminimal\b/);
@@ -239,8 +274,28 @@ test("full-mode vertical floating toolbar works, stays non-overlapping in Minima
   await expect(page.locator("#viewer-toolbar")).toBeVisible();
   await expect(page.locator(".minimal-toolbar")).toBeHidden();
   await expect(page.locator(".canvas-toolbar:visible")).toHaveCount(1);
-  // Solve progress host sits clear of the top-right floating toolbar.
+  // Solve progress host sits clear of the top-right floating toolbar and never clips past the left edge even at 280px canvas width.
   expect(await page.locator("#solve-progress-host").evaluate((el) => getComputedStyle(el).right)).toBe("48px");
+  await page.keyboard.press("Control+Shift+B");
+  const split = await page.locator("#vsplit").boundingBox();
+  await page.mouse.move(split.x + split.width / 2, split.y + split.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(1199, split.y + split.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const bounds = await page.evaluate(() => {
+    const host = document.getElementById("solve-progress-host");
+    const card = document.createElement("div");
+    card.className = "solve-progress";
+    card.textContent = "Solving…";
+    host.append(card);
+    const canvas = document.getElementById("canvas").getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    card.remove();
+    return { canvasLeft: canvas.left, canvasRight: canvas.right, canvasWidth: canvas.width, cardLeft: box.left, cardRight: box.right };
+  });
+  expect(Math.round(bounds.canvasWidth)).toBe(280);
+  expect(bounds.cardLeft).toBeGreaterThanOrEqual(bounds.canvasLeft + 7.5);
+  expect(bounds.cardRight).toBeLessThanOrEqual(bounds.canvasRight - 47.5);
 });
 
 test("View > Theme and View > Background are strictly decoupled across all 4 combinations and agent settings", async ({ page, viewer }) => {
@@ -327,25 +382,36 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
   await page.emulateMedia({ colorScheme: "light" });
   expect((await readColors()).uiBg).toBe("#f4f4f2");
 
-  // In-canvas links (.empty .solve-link and .canvas .old-version-link) follow drawing background, not UI theme.
+  // In-canvas links (.empty .solve-link and .canvas .old-version-link) follow drawing background and stay transparent on hover.
+  await viewer.open("va-top", { platform: "desktop" });
+  await page.evaluate(() => window.viewer.menuBar(true));
+  const checkEmptyLinks = async (wantColor) => {
+    const solveLink = page.locator("#empty .solve-link").first();
+    await expect(solveLink).toBeVisible();
+    await solveLink.hover();
+    const got = await page.evaluate(() => {
+      const empty = document.getElementById("empty");
+      const s = empty.querySelector(".solve-link");
+      const o = document.createElement("a");
+      o.className = "old-version-link";
+      o.textContent = "Old";
+      empty.append(o);
+      const res = {
+        solveLink: getComputedStyle(s).color,
+        solveHoverBg: getComputedStyle(s).backgroundColor,
+        oldLink: getComputedStyle(o).color,
+      };
+      o.remove();
+      return res;
+    });
+    expect(got).toEqual({ solveLink: wantColor, solveHoverBg: "rgba(0, 0, 0, 0)", oldLink: wantColor });
+  };
   await pickTheme("theme-dark");
   await pickBackground("background-light");
-  const linkColors = () => page.evaluate(() => {
-    const empty = document.getElementById("empty");
-    const a = document.createElement("button");
-    a.className = "solve-link";
-    const b = document.createElement("a");
-    b.className = "old-version-link";
-    empty.append(a, b);
-    const res = { solveLink: getComputedStyle(a).color, oldLink: getComputedStyle(b).color };
-    a.remove();
-    b.remove();
-    return res;
-  });
-  expect(await linkColors()).toEqual({ solveLink: "rgb(20, 52, 92)", oldLink: "rgb(20, 52, 92)" });
+  await checkEmptyLinks("rgb(20, 52, 92)");
   await pickTheme("theme-light");
   await pickBackground("background-dark");
-  expect(await linkColors()).toEqual({ solveLink: "rgb(143, 180, 230)", oldLink: "rgb(143, 180, 230)" });
+  await checkEmptyLinks("rgb(143, 180, 230)");
 });
 
 test("capture 4 visual verification screenshots when RNL_UI_UPGRADE_SHOTS is set", async ({ page, viewer }) => {

@@ -22,7 +22,7 @@ import { fit } from "./drawing.js";
 import { editing, note, stopEditing } from "./editor.js";
 import { hasConstraints, showConstraints } from "./constraints.js";
 import { currentSource, isLoading, openSource, showBuilt } from "./open.js";
-import { setPane, showPane, syncSolveTab } from "./panels.js";
+import { isPaneVisible, showPane, syncSolveTab } from "./panels.js";
 import { downloads, shell } from "./shell.js";
 import { progressBegin, progressEnd, progressEvent } from "./solve-progress.js";
 import { noteReport, solverSettings } from "./solve-settings.js";
@@ -446,7 +446,7 @@ function showPreview(on) {
   if (on) refreshPreviewBadge();
   $("preview-close").hidden = !on;
   $("preview-apply").hidden = !on;
-  if (!on && !$("pane-solve").hidden) setPane("netlist");
+  if (!on && isPaneVisible("solve")) showPane("netlist", { focus: false });
   if (!on) emptyReport();
   if (on) showPane("solve", { focus: false });
 }
