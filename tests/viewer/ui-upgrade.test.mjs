@@ -84,7 +84,7 @@ test("commands.json exposes decoupled View > Theme radio items and Ctrl+Shift+B 
   const view = table.menus.find((m) => m.label === "&View");
   assert.ok(view, "View menu present");
   const bg = view.items.find((item) => item && typeof item === "object" && item.label === "&Background");
-  const theme = view.items.find((item) => item && typeof item === "object" && item.label === "Theme");
+  const theme = view.items.find((item) => item && typeof item === "object" && item.label === "&Theme");
   assert.ok(bg && theme, "Both Background and Theme submenus exist under View");
   assert.deepEqual(
     theme.items.map((item) => ({ id: item.id, radio: item.radio, check: item.check })),

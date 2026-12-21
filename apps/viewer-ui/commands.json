@@ -90,7 +90,7 @@
           ]
         },
         {
-          "label": "Theme",
+          "label": "&Theme",
           "items": [
             { "id": "theme-system", "label": "S&ystem", "check": true, "radio": true, "agent": "run" },
             { "id": "theme-light", "label": "&Light", "check": true, "radio": true, "agent": "run" },

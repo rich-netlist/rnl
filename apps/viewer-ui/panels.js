@@ -8,7 +8,7 @@ import {
 } from "./dock-layout.js";
 import { showSelection } from "./drawing.js";
 import { updateHierarchy } from "./hierarchy.js";
-import { m, setAttr, tr } from "./i18n.js";
+import { m, setAttr, setText } from "./i18n.js";
 import { renderComments } from "./comments-panel.js";
 import { selected } from "./state.js";
 import { renderSymbol } from "./symbol.js";
@@ -697,7 +697,7 @@ window.addEventListener("pointermove", (e) => {
 
   dockTarget.hidden = false;
   dockGhost.hidden = false;
-  dockTarget.textContent = d.toSide === "right" ? tr("Move to right") : tr("Move to left");
+  setText(dockTarget, d.toSide === "right" ? m("Move to right") : m("Move to left"));
   dockTarget.style.left = `${targetLeft}px`;
   dockTarget.style.top = `${targetTop}px`;
   dockTarget.style.width = `${targetWidth}px`;
