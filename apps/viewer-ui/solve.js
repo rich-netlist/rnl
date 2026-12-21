@@ -22,7 +22,7 @@ import { fit } from "./drawing.js";
 import { editing, note, stopEditing } from "./editor.js";
 import { hasConstraints, showConstraints } from "./constraints.js";
 import { currentSource, isLoading, openSource, showBuilt } from "./open.js";
-import { setPane } from "./panels.js";
+import { isPaneVisible, showPane, syncSolveTab } from "./panels.js";
 import { downloads, shell } from "./shell.js";
 import { progressBegin, progressEnd, progressEvent } from "./solve-progress.js";
 import { noteReport, solverSettings } from "./solve-settings.js";
@@ -95,6 +95,7 @@ export function previewKind() {
  */
 export function startSolvePanel() {
   $("tab-solve").hidden = false;
+  syncSolveTab();
   emptyReport();
 }
 
@@ -445,9 +446,9 @@ function showPreview(on) {
   if (on) refreshPreviewBadge();
   $("preview-close").hidden = !on;
   $("preview-apply").hidden = !on;
-  if (!on && !$("pane-solve").hidden) setPane("netlist");
+  if (!on && isPaneVisible("solve")) showPane("netlist", { focus: false });
   if (!on) emptyReport();
-  if (on) setPane("solve");
+  if (on) showPane("solve", { focus: false });
 }
 
 /** A line of the report, which shows its place in the netlist when clicked. */
@@ -461,7 +462,7 @@ function line(cls, parts, at) {
     li.addEventListener("click", async () => {
       // the line is one of the preview's texts: shown again first, when another file visited from it is shown
       if (!previewShown() && shown && !(await openSource(shown.source, false, undefined, false, { path: [] }))) return;
-      setPane("netlist");
+      showPane("netlist", { focus: false });
       revealLine(at.file_index, at.line, true);
     });
   }

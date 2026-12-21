@@ -12,23 +12,25 @@ import "./comment-files.js";
 import { setOpenCommentFilesDirectly } from "./comment-bar.js";
 import { networkAccessEnabled } from "./network.js";
 import { startPreload } from "./preload.js";
-import { startUsages } from "./usages.js";
+import { groupsVisible, overlayChoices, startUsages, toggleGroups } from "./usages.js";
 import { startNetlistColors } from "./netlist-colors.js";
 import { setBackground } from "./background.js";
+import { viewerToolbar } from "./canvas-tools.js";
 import { command, isChecked, runStartupShortcuts, setCheck, startCommands } from "./commands.js";
+import { setUiTheme, uiTheme } from "./theme.js";
 import { closeRequested, note } from "./editor.js";
 import { setReloadChanged, watchDisk } from "./disk-changes.js";
 import { dirtyPaths, unappliedPaths } from "./edits.js";
 import { gridState, setGrid } from "./grid.js";
 import { setHoverNames, setHoverRoles } from "./hover.js";
 import { showMenuBar } from "./menubar.js";
-import { setMinimal } from "./minimal.js";
+import { isMinimal, setMinimal } from "./minimal.js";
 import { openChosen } from "./open.js";
 import { showManifestLevel } from "./manifest-bar.js";
 import { offerDisplay } from "./display.js";
 import { restoreSession } from "./navigation.js";
 import {
-  defaultSidebarWidth, setIndexHeight, setPane, setProblems, setProblemsHeight, setShowFailed, setSidebar, setSidebarWidth, phone, lowPhone,
+  dockState, movePane, restorePanels, setShowFailed,
 } from "./panels.js";
 import { loadShell } from "./shell.js";
 import { startSolvePanel } from "./solve.js";
@@ -55,19 +57,15 @@ async function start() {
     await startEmbed();
     return;
   }
+  setUiTheme(load("ui-theme", "system"), { persist: false });
   setBackground(load("background", "light"));
   startUsages();
-  setSidebarWidth(load("sidebar-width", defaultSidebarWidth()));
-  setProblemsHeight(load("problems-height", 180));
-  // a phone starts on the drawing's page; the side panel's is a tap away
-  setSidebar(phone.matches ? false : load("sidebar-shown", true));
-  setProblems(lowPhone.matches ? false : load("problems-shown", true), !lowPhone.matches);
   startSolvePanel();
   // the comments: their marks drawn unless the user hid them, resolved threads hidden unless shown (comment-marks.js, comments.js)
   startCommentMarks();
   startComments();
   startCommentActions();
-  setPane(load("side-pane", "netlist"));
+  restorePanels();
   setShowFailed(load("show-failed", true));
   setSemanticsOnly(load("semantics-only", false));
   setRnlOnly(load("rnl-only", false));
@@ -84,7 +82,6 @@ async function start() {
   setOpenCommentFilesDirectly(load("open-comment-files", false) === true, { persist: false });
   // desktop and local shells stay offline until the user enables network access (network.js)
   setCheck("toggle-network-access", networkAccessEnabled());
-  setIndexHeight(load("index-height", 260));
   // the grid: dots at the integer points, and no axes, since the origin means nothing in particular
   setGrid({
     shown: load("grid-shown", false),
@@ -104,6 +101,17 @@ async function start() {
   renderUnplaced();
 
   await startCommands();
+  if (!shell.panel) {
+    $("canvas").append(viewerToolbar({
+      onCommand: command,
+      onToggleGroups: () => toggleGroups(),
+      isGridShown: () => gridState().shown,
+      isUsagesShown: () => overlayChoices().usages,
+      isGroupsShown: groupsVisible,
+      isCurrentsShown: () => overlayChoices().currents,
+      isMinimalOn: isMinimal,
+    }));
+  }
   // the Library's files, without waiting for the core to index them (each build waits for that)
   await startPool();
   startPreload();
@@ -183,9 +191,20 @@ window.viewer = {
   get edits() {
     return { unsaved: dirtyPaths(), unapplied: unappliedPaths() };
   },
+  /** The active UI theme preference ("system", "light", or "dark"). */
+  get theme() {
+    return uiTheme();
+  },
+  /** Current dual-sidebar dock layout and relocation helper. */
+  get docks() {
+    return dockState();
+  },
+  movePane,
 };
 
-// Keep native/browser copy-paste menus in editable controls; the rest of the sidebar is a viewer.
-$("sidebar").addEventListener("contextmenu", (e) => {
-  if (!e.target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) e.preventDefault();
-});
+// Keep native/browser copy-paste menus in editable controls; the rest of the sidebars are viewers.
+for (const el of [$("sidebar"), $("sidebar-right")]) {
+  el.addEventListener("contextmenu", (e) => {
+    if (!e.target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) e.preventDefault();
+  });
+}

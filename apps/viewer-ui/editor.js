@@ -18,7 +18,7 @@ import { isPlainFile } from "./formats.js";
 import * as edits from "./edits.js";
 import { downloads, shell } from "./shell.js";
 import { previewKind, previewing, refreshPreviewBadge, solve } from "./solve.js";
-import { setPane } from "./panels.js";
+import { showPane } from "./panels.js";
 import { doc } from "./state.js";
 import { fileShown, fileViews, showFile, sourceLineHeight, refreshSource, setRnlOnly } from "./text.js";
 import { setPathText, sourcePath } from "./source-path.js";
@@ -403,7 +403,7 @@ export async function toggleEdit() {
     keepPosition();
     setRnlOnly(false);
     // the text is in the netlist view, not in the report of a solve the side panel shows
-    if (previewing()) setPane("netlist");
+    if (previewing()) showPane("netlist", { focus: false });
     editing = true;
     setCheck("toggle-edit", true);
     renderEditors();

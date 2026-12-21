@@ -90,6 +90,14 @@
           ]
         },
         {
+          "label": "Theme",
+          "items": [
+            { "id": "theme-system", "label": "S&ystem", "check": true, "radio": true, "agent": "run" },
+            { "id": "theme-light", "label": "&Light", "check": true, "radio": true, "agent": "run" },
+            { "id": "theme-dark", "label": "&Dark", "check": true, "radio": true, "agent": "run" }
+          ]
+        },
+        {
           "label": "&Grid",
           "items": [
             { "id": "toggle-grid", "label": "Show &Grid", "keys": ["G"], "check": true, "page": true, "agent": "run" },
@@ -175,6 +183,7 @@
     { "id": "comment-pen", "label": "Sketch pen", "keys": ["B"], "page": true, "with": "editComments", "check": true, "agent": "person" },
     { "id": "comment-eraser", "label": "Sketch eraser", "keys": ["X"], "page": true, "with": "editComments", "check": true, "agent": "person" },
     { "id": "toggle-netlist", "label": "Show Side Panel", "keys": ["Ctrl+B"], "agent": "run" },
+    { "id": "toggle-right-sidebar", "label": "Show Right Side Panel", "keys": ["Ctrl+Shift+B"], "agent": "run" },
     { "id": "toggle-problems", "label": "Show Problems", "keys": ["Ctrl+Shift+M"], "agent": "run" },
     { "id": "save-comment-copy", "label": "Save Comment Copy", "with": "editComments", "agent": "person" }
   ],

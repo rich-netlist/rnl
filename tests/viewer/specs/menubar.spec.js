@@ -94,6 +94,7 @@ test.describe("on the web", () => {
         items: [
           "Fit to WindowF", "Minimal ModeM", "Zoom InCtrl++", "Zoom OutCtrl+-", "Color Scheme...",
           "Background", "Light", "Dark",
+          "Theme", "System", "Light", "Dark",
           "Grid", "Show GridG", "", "None", "Dots", "Lines", "", "Axes", "", "Grid Settings...", "Show Names on Hover", "Show Roles on Hover", "Show UsagesCtrl+R", "Show Current DirectionsShift+R", "Show Registration Points", "Show FlylinesL", "Show Net NamesN", "Show Comment Marks", "Language", ...uiLanguages(repository).map((l) => l.name), "",
           "Side Panels", "Library1", "Netlist2", "Hierarchy3", "Symbol4", "Usage5", "Not Drawn6", "Solve7", "Comments8", "", "Hide",
         ],
@@ -170,7 +171,12 @@ test.describe("on the web", () => {
 
     // on an empty place of the drawing, on a symbol, and a drag: no selection changes, no view moves
     for (const act of [
-      async () => { const p = await viewer.empty(); await page.mouse.click(p.x, p.y); },
+      async () => {
+        const c = await page.locator("#canvas").boundingBox();
+        const m = await list(page, "View").boundingBox();
+        const x = Math.min(c.x + c.width - 80, Math.max(c.x + c.width / 2, m.x + m.width + 12));
+        await page.mouse.click(x, c.y + c.height - 20);
+      },
       () => viewer.click("X1"),
       async () => { const p = await viewer.where("X1"); await viewer.drag(p, { x: p.x + 80, y: p.y + 30 }); },
     ]) {
@@ -246,22 +252,23 @@ test.describe("on the web", () => {
     await show();
     await expect(viewer.menuItem("toggle-netlist")).toHaveCount(0);
     await expect(viewer.menuItem("toggle-problems")).toHaveCount(0);
-    expect(await checked()).toEqual(["panel-netlist"]);
-    await viewer.menuItem("panel-symbol").click();
-    await expect(page.locator("#pane-symbol")).toBeVisible();
+    expect(await checked()).toEqual(["panel-netlist", "panel-symbol"]);
+    await viewer.menuItem("panel-hierarchy").click();
+    await expect(page.locator("#pane-hierarchy")).toBeVisible();
     await show();
-    expect(await checked()).toEqual(["panel-symbol"]);
+    expect(await checked()).toEqual(["panel-hierarchy", "panel-symbol"]);
     await viewer.menuItem("panel-symbol").click(); // selecting again must retain the mark
     await show();
-    expect(await checked()).toEqual(["panel-symbol"]);
+    expect(await checked()).toEqual(["panel-hierarchy", "panel-symbol"]);
     await viewer.menuItem("panel-hide").click();
     await expect(page.locator("#sidebar")).toBeHidden();
+    await expect(page.locator("#sidebar-right")).toBeHidden();
     await show();
     expect(await checked()).toEqual([]);
     await expect(viewer.menuItem("panel-hide")).toBeDisabled();
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     await page.keyboard.press("Control+B");
-    await expect(page.locator("#pane-symbol")).toBeVisible();
+    await expect(page.locator("#pane-hierarchy")).toBeVisible();
     await page.locator("#tab-netlist").click();
     await page.keyboard.press("Control+Shift+M");
     await expect(page.locator("#problems-head")).toHaveAttribute("aria-expanded", "false");
@@ -371,8 +378,10 @@ test.describe("on the web", () => {
     await viewer.menuTitle("View").hover();
     await entry(page, "Grid").hover();
     await expect(grid).toBeVisible();
-    const p = await viewer.empty();
-    await page.mouse.click(p.x, p.y);
+    const c = await page.locator("#canvas").boundingBox();
+    const g = await grid.boundingBox();
+    const x = Math.min(c.x + c.width - 80, Math.max(c.x + c.width / 2, g.x + g.width + 12));
+    await page.mouse.click(x, c.y + c.height - 20);
     await expect(shown).toHaveCount(0);
   });
 
@@ -381,7 +390,7 @@ test.describe("on the web", () => {
     const shown = page.locator("#menubar .menu-list:visible, #menubar .submenu:visible");
     await page.keyboard.press("Alt+V");
     await expect(viewer.menuItem("fit")).toHaveClass(/\bactive\b/);
-    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowDown");
+    for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowDown");
     await expect(entry(page, "Grid")).toHaveClass(/\bactive\b/);
     await page.keyboard.press("ArrowRight");
     await expect(grid).toBeVisible();
@@ -447,7 +456,8 @@ test.describe("with a native menu", () => {
     await expect(page.locator("#menubar")).toBeHidden();
     const marks = [
       ["background-light", true], ["background-dark", false],
-      ["toggle-netlist", true], ["toggle-problems", true], ["toggle-edit", false], ["toggle-minimal", false],
+      ["theme-system", true], ["theme-light", false], ["theme-dark", false],
+      ["toggle-netlist", true], ["toggle-right-sidebar", true], ["toggle-problems", true], ["toggle-edit", false], ["toggle-minimal", false],
       ["toggle-grid", false], ["grid-none", true], ["grid-dots", false], ["grid-lines", false], ["grid-axes", false],
       ["toggle-hover-names", true], ["toggle-hover-roles", false], ["toggle-usages", false], ["toggle-currents", false], ["toggle-origins", false], ["toggle-flylines", false], ["toggle-net-labels", false], ["toggle-comment-marks", true],
       ...uiLanguages(repository).map((l, i) => [`language-${l.lang}`, i === 0]),
@@ -463,10 +473,11 @@ test.describe("with a native menu", () => {
     ];
     expect(await viewer.calls("setCheck")).toEqual(expect.arrayContaining(marks));
     await page.keyboard.press("Control+B");
+    await page.keyboard.press("Control+Shift+B");
     await page.keyboard.press("Control+Shift+M");
-    expect(await viewer.calls("setCheck")).toEqual(expect.arrayContaining([["toggle-netlist", false], ["toggle-problems", false]]));
+    expect(await viewer.calls("setCheck")).toEqual(expect.arrayContaining([["toggle-netlist", false], ["toggle-right-sidebar", false], ["toggle-problems", false]]));
     expect(await page.evaluate(() => window.fakeShell.checks)).toEqual({
-      ...Object.fromEntries(marks), "toggle-netlist": false, "toggle-problems": false,
+      ...Object.fromEntries(marks), "toggle-netlist": false, "toggle-right-sidebar": false, "toggle-problems": false,
       ...Object.fromEntries(["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve", "comments"].map(name => [`panel-${name}`, false])),
     });
     // Alt and F10 do nothing on the page

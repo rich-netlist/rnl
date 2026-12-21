@@ -76,9 +76,8 @@ const sourceFilters = () => ({ rnlOnly: $("rnl-only").checked,
 /** Edit > Find in Netlist, routed through the shared command table like the other page commands. */
 export async function findInSource() {
   if (!doc || editing || document.querySelector("dialog[open]")) return;
-  const { setPane, setSidebar } = await import("./panels.js");
-  setSidebar(true);
-  setPane("netlist");
+  const { showPane } = await import("./panels.js");
+  showPane("netlist", { focus: false });
   find.open();
 }
 
@@ -447,7 +446,9 @@ export function showFile(f) {
 
 /** Whether the text pane is on screen, so that lines can be scrolled to. */
 function sourceShown() {
-  return !app.classList.contains("sidebar-hidden") && !netlistPane.hidden;
+  const host = netlistPane.closest(".sidebar");
+  if (!host || app.classList.contains("minimal") || netlistPane.hidden) return false;
+  return !app.classList.contains(host.id === "sidebar-right" ? "sidebar-right-hidden" : "sidebar-hidden");
 }
 
 /**

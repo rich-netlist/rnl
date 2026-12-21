@@ -92,6 +92,9 @@ for (const [platform, query] of Object.entries(PLATFORMS)) {
 
     test("a virtual part that the netlist names shows its name", async ({ page, viewer }) => {
       await viewer.open("03-five-transistor-ota", query);
+      // Collapse the right dock and refit so the port symbol clears the adjacent wire's 6 px hit margin.
+      await page.keyboard.press("Control+Shift+B");
+      await page.keyboard.press("f");
       // the ports of the OTA are %pi, %pn and %po, on the nets inp, inn and out
       const named = await page.evaluate(() => {
         const level = window.viewer.doc.levels[0];

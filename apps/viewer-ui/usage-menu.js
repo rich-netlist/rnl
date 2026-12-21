@@ -2,7 +2,7 @@
 // object and shows the usages it is a member of, in the lower half of the Usage panel (usage-table.js).
 
 import { m, setText } from "./i18n.js";
-import { setPane, setSidebar } from "./panels.js";
+import { showPane } from "./panels.js";
 import { select } from "./selection.js";
 import { doc } from "./state.js";
 import { $ } from "./util.js";
@@ -18,8 +18,7 @@ function close() {
 /** Select `o` as an object, even a usage, and show the usages it is a member of. */
 export function showUsagesOf(o) {
   select(o, "source", { usage: false });
-  setSidebar(true);
-  setPane("usages");
+  showPane("usages", { focus: false });
 }
 
 function open(x, y, o) {

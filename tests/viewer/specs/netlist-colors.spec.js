@@ -6,6 +6,11 @@ const defaults = {
   local: '#4B21E4', string: '#895D7C', parameter: '#1D4781', free: '#6B6B6B', text: '#000000',
   background: '#FFFFFF', highlight: '#E8590C', subcircuit: '#C2255C',
 };
+const darkDefaults = {
+  component: '#6CB6FF', net: '#FF7B72', rnl: '#1A2E22', keyword: '#F2F4F8', definition: '#7EE787',
+  local: '#B392F0', string: '#D8A8C8', parameter: '#8CC2FF', free: '#9A9FA8', text: '#E4E6EB',
+  background: '#1B1C20', highlight: '#FF922B', subcircuit: '#C2255C',
+};
 const rgb = hex => `rgb(${[1,3,5].map(i => parseInt(hex.slice(i,i+2),16)).join(', ')})`;
 const box = (page, key) => page.locator(`#netlist-color-${key}`);
 const picker = (page, key) => page.locator(`.netlist-color-row[data-color="${key}"] input[type=color]`);
@@ -18,34 +23,40 @@ async function open(page, platform) {
 }
 const palette = page => page.locator('.netlist-color-row').evaluateAll(rows => Object.fromEntries(rows.map(r =>
   [r.dataset.color, r.querySelector('input[type=text]').value])));
-const stored = (page, platform) => page.evaluate(platform => platform === 'desktop'
-  ? JSON.parse(sessionStorage.getItem('fake-settings'))['netlist-colors']
-  : JSON.parse(localStorage.getItem('netlist-colors')), platform);
+const stored = (page, platform, key = 'netlist-colors') => page.evaluate(([platform, key]) => platform === 'desktop'
+  ? JSON.parse(sessionStorage.getItem('fake-settings'))[key]
+  : JSON.parse(localStorage.getItem(key)), [platform, key]);
 
 for (const platform of ['web', 'desktop']) {
   const settings = {platform, ...(platform === 'desktop' ? {settings:'1'} : {})};
-  test(`${platform}: the thirteen defaults colour real syntax and remain independent of UI and drawing themes`, async ({page, viewer}) => {
+  test(`${platform}: the thirteen defaults colour real syntax, follow UI theme, and stay independent of drawing background`, async ({page, viewer}) => {
     await viewer.open('symbol-inspector', settings);
     const styles = {'.s-host':'component', '.s-inst':'component', '.s-net':'net', '.s-keyword':'keyword',
       '.s-def':'definition', '.s-local':'local', '.s-string':'string', '.s-param':'parameter', '.s-free':'free', '.s-number':'text'};
-    for (const scheme of ['light', 'dark']) {
+    for (const [scheme, expected] of [['light', defaults], ['dark', darkDefaults]]) {
       await page.emulateMedia({colorScheme:scheme});
-      for (const [selector, key] of Object.entries(styles)) await expect(page.locator(`#source ${selector}`).first()).toHaveCSS('color', rgb(defaults[key]));
-      await expect(page.locator('#source')).toHaveCSS('background-color', rgb(defaults.background));
-      await expect(page.locator('#source .rnl-line:not(.semantic-rnl):not(.inactive-line)').first()).toHaveCSS('background-color', rgb(defaults.rnl));
+      for (const bg of ['light', 'dark', 'light']) {
+        await page.evaluate((mode) => window.viewer.command(`background-${mode}`), bg);
+        for (const [selector, key] of Object.entries(styles)) await expect(page.locator(`#source ${selector}`).first()).toHaveCSS('color', rgb(expected[key]));
+        await expect(page.locator('#source')).toHaveCSS('background-color', rgb(expected.background));
+        await expect(page.locator('#source .rnl-line:not(.semantic-rnl):not(.inactive-line)').first()).toHaveCSS('background-color', rgb(expected.rnl));
+      }
+      await open(page, platform);
+      expect(await palette(page)).toEqual(expected);
+      if (scheme === 'light') {
+        await expect(page.locator('.netlist-color-row input[type=color]')).toHaveCount(13);
+        // the two highlights stand together
+        expect((await palette(page).then(Object.keys)).slice(-2)).toEqual(['highlight', 'subcircuit']);
+        await expect(page.locator('.dialog-buttons button')).toHaveText(['Restore Defaults', 'Cancel', 'Save']);
+      }
+      await page.getByRole('button', {name:'Cancel', exact:true}).click();
+      await dialogGone(page);
+      await viewer.click('Xparent');
+      await expect(page.locator('#source .obj.hl').first()).toHaveCSS('color', rgb(expected.highlight));
+      await expect(page.locator('#source .obj.hl').first()).toHaveCSS('text-decoration-line', 'underline');
+      // A subcircuit retains its separate drawing colour; only its Netlist highlight uses the palette.
+      await expect(page.locator('#canvas g.sel [stroke]:not([stroke=none])').first()).toHaveCSS('stroke','rgb(194, 37, 92)');
     }
-    await open(page, platform);
-    expect(await palette(page)).toEqual(defaults);
-    await expect(page.locator('.netlist-color-row input[type=color]')).toHaveCount(13);
-    // the two highlights stand together
-    expect((await palette(page).then(Object.keys)).slice(-2)).toEqual(['highlight', 'subcircuit']);
-    await expect(page.locator('.dialog-buttons button')).toHaveText(['Restore Defaults', 'Cancel', 'Save']);
-    await page.getByRole('button', {name:'Cancel', exact:true}).click();
-    await viewer.click('Xparent');
-    await expect(page.locator('#source .obj.hl').first()).toHaveCSS('color', rgb(defaults.highlight));
-    await expect(page.locator('#source .obj.hl').first()).toHaveCSS('text-decoration-line', 'underline');
-    // A subcircuit retains its separate drawing colour; only its Netlist highlight uses the palette.
-    await expect(page.locator('#canvas g.sel [stroke]:not([stroke=none])').first()).toHaveCSS('stroke','rgb(194, 37, 92)');
   });
 
   test(`${platform}: hex and picker changes preview without rebuilding; Cancel and invalid input are reversible`, async ({page, viewer}) => {
@@ -105,7 +116,68 @@ for (const platform of ['web', 'desktop']) {
     await page.reload(); await viewer.started(); await viewer.idle();
     await expect(page.locator('#source .s-net').first()).toHaveCSS('color',rgb(defaults.net));
   });
+
+  test(`${platform}: light and dark netlist colour schemes persist and restore independently across UI theme switches`, async ({page, viewer}) => {
+    await viewer.open('usage-inspector', settings);
+    await page.evaluate(() => window.viewer.command('theme-light'));
+    await open(page, platform);
+    await box(page, 'component').fill('#112233');
+    await page.getByRole('button', {name:'Save', exact:true}).click();
+    await dialogGone(page);
+    const customLight = {...defaults, component:'#112233'};
+    await expect.poll(() => stored(page, platform, 'netlist-colors')).toEqual(customLight);
+    await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb('#112233'));
+
+    // Switching to dark UI theme uses dark defaults without leaking light customisations.
+    await page.evaluate(() => window.viewer.command('theme-dark'));
+    await expect(page.locator('#source')).toHaveCSS('background-color', rgb(darkDefaults.background));
+    await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb(darkDefaults.component));
+    await open(page, platform);
+    expect(await palette(page)).toEqual(darkDefaults);
+    await box(page, 'component').fill('#88CCFF');
+    await page.getByRole('button', {name:'Save', exact:true}).click();
+    await dialogGone(page);
+    const customDark = {...darkDefaults, component:'#88CCFF'};
+    await expect.poll(() => stored(page, platform, 'netlist-colors-dark')).toEqual(customDark);
+    await expect.poll(() => stored(page, platform, 'netlist-colors')).toEqual(customLight);
+    await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb('#88CCFF'));
+
+    // Live theme switching toggles between the two saved palettes and survives reload.
+    await page.evaluate(() => window.viewer.command('theme-light'));
+    await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb('#112233'));
+    await page.evaluate(() => window.viewer.command('theme-dark'));
+    await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb('#88CCFF'));
+    await page.reload(); await viewer.started(); await viewer.idle();
+    await expect(page.locator('#source')).toHaveCSS('background-color', rgb(darkDefaults.background));
+    await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb('#88CCFF'));
+
+    // Restoring dark defaults leaves the saved light palette intact.
+    await open(page, platform);
+    await page.getByRole('button', {name:'Restore Defaults', exact:true}).click();
+    expect(await palette(page)).toEqual(darkDefaults);
+    await page.getByRole('button', {name:'Save', exact:true}).click();
+    await dialogGone(page);
+    await expect.poll(() => stored(page, platform, 'netlist-colors-dark')).toEqual(darkDefaults);
+    await page.evaluate(() => window.viewer.command('theme-light'));
+    await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb('#112233'));
+  });
 }
+
+test('Color Scheme keeps its preview palette locked during live system theme switches until canceled', async ({page, viewer}) => {
+  await viewer.open('usage-inspector');
+  await open(page, 'web');
+  await box(page, 'component').fill('#112233');
+  await page.getByRole('button', {name:'Save', exact:true}).click();
+  await dialogGone(page);
+  await open(page, 'web');
+  await page.emulateMedia({colorScheme: 'dark'});
+  await expect(page.locator('#source')).toHaveCSS('background-color', rgb(defaults.background));
+  await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb('#112233'));
+  await page.getByRole('button', {name:'Cancel', exact:true}).click();
+  await dialogGone(page);
+  await expect(page.locator('#source')).toHaveCSS('background-color', rgb(darkDefaults.background));
+  await expect(page.locator('#source .s-host').first()).toHaveCSS('color', rgb(darkDefaults.component));
+});
 
 for (const background of ['light', 'dark']) {
   test(`${background}: the second highlight colours a selected subcircuit on the drawing, not the netlist nor the zoom rectangle`, async ({page, viewer}, info) => {
@@ -132,8 +204,9 @@ for (const background of ['light', 'dark']) {
       const value = getComputedStyle(probe).color; probe.remove(); return value;
     }, await drawingSub());
     expect(stroke).toBe(expected);
-    // the netlist keeps its own highlight
-    await expect(page.locator('#source .obj.hl').first()).toHaveCSS('color', rgb(defaults.highlight));
+    // the netlist keeps its own highlight for the active UI theme
+    const themeDefaults = background === 'dark' ? darkDefaults : defaults;
+    await expect(page.locator('#source .obj.hl').first()).toHaveCSS('color', rgb(themeDefaults.highlight));
     // a right drag's rectangle keeps the plain highlight
     const r = await page.locator('#canvas').boundingBox();
     await page.mouse.move(r.x + r.width * 0.2, r.y + r.height * 0.3);

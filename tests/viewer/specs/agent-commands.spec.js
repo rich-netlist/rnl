@@ -46,8 +46,9 @@ test("the reasons a command is not run", async ({ page, viewer }) => {
   expect(await run(page, "save-as", { path: "/out.sp" })).toMatchObject({ ok: false, reason: "refused" });
   // a path is a string
   expect(await run(page, "save-as", { path: 3 })).toMatchObject({ ok: false, reason: "invalid-args" });
-  // the side panel hidden: Side Panels › Hide is greyed
+  // all side panels hidden: Side Panels › Hide is greyed
   expect(await run(page, "toggle-netlist")).toMatchObject({ ok: true });
+  expect(await run(page, "toggle-right-sidebar")).toMatchObject({ ok: true });
   expect(await run(page, "panel-hide")).toMatchObject({ ok: false, reason: "disabled" });
   expect(await run(page, "toggle-netlist")).toMatchObject({ ok: true });
   expect(await run(page, "panel-hide")).toMatchObject({ ok: true });

@@ -7,6 +7,7 @@ import { languageFor, m, locale, setLanguage, setText, translate, uiLanguages } 
 import { addPath, includeFiles, reloadLibrary, toggleAutoInclude, toggleIncludeStd } from "./pool.js";
 import { toggleOutdatedLayouts } from "./outdated-layouts.js";
 import { setBackground } from "./background.js";
+import { setUiTheme } from "./theme.js";
 import { inform } from "./dialog.js";
 import { cancelGesture, fit, pan, zoomCenter } from "./drawing.js";
 import { applyChanges, discardChanges, editing, save, saveAs, toggleEdit } from "./editor.js";
@@ -18,7 +19,7 @@ import { toggleReloadChanged } from "./disk-changes.js";
 import { toggleOpenCommentFilesDirectly } from "./comment-bar.js";
 import { toggleNetworkAccess } from "./network.js";
 import { saveCommentCopy } from "./comment-files.js";
-import { setProblems, setSidebar, showPane } from "./panels.js";
+import { anySidebarOpen, hideAllSidebars, setProblems, setSidebar, showPane, toggleRightSidebar } from "./panels.js";
 import { clearSelection } from "./selection.js";
 import { downloads, shell } from "./shell.js";
 import { closePreview, saveSolved, solve } from "./solve.js";
@@ -137,8 +138,9 @@ const isPanelCommand = (id) => typeof id === "string" && (PANEL_COMMANDS.has(id)
 const GOES_ON = new Set([
   "toggle-include-std", "toggle-network-access", "open", "include-file", "include-folder", "add-path-subfolders", "include-library", "open-url", "load-clipboard", "reload",
   "save", "save-as", "save-utf8", "save-as-utf8", "save-comment-copy", "toggle-edit", "apply-edits", "discard-edits", "fit", "zoom-in", "zoom-out",
-  "background-light", "background-dark", "toggle-grid", "grid-none", "grid-dots", "grid-lines", "grid-axes", "grid-settings",
-  "toggle-hover-names", "toggle-hover-roles", "toggle-netlist", "toggle-problems", "solve", "solve-all", "solve-respace",
+  "background-light", "background-dark", "theme-system", "theme-light", "theme-dark",
+  "toggle-grid", "grid-none", "grid-dots", "grid-lines", "grid-axes", "grid-settings",
+  "toggle-hover-names", "toggle-hover-roles", "toggle-netlist", "toggle-right-sidebar", "toggle-problems", "solve", "solve-all", "solve-respace",
   "solve-respace-all", "solve-close", "solve-save", "solve-save-utf8", "solve-settings", "check-updates", "public-packages",
   "about", "desktop-viewer", "shortcuts",
 ]);
@@ -206,6 +208,9 @@ export function runCommand(id, options = {}) {
     case "zoom-out": return zoomCenter(0.8);
     case "background-light": return setBackground("light");
     case "background-dark": return setBackground("dark");
+    case "theme-system": return setUiTheme("system");
+    case "theme-light": return setUiTheme("light");
+    case "theme-dark": return setUiTheme("dark");
     case "netlist-colors": return netlistColors();
     case "toggle-grid":
     case "grid-none":
@@ -222,8 +227,9 @@ export function runCommand(id, options = {}) {
     case "toggle-net-labels": return toggleNetLabels();
     case "toggle-comment-marks": return toggleCommentMarks();
     case "toggle-netlist": return setSidebar($("app").classList.contains("sidebar-hidden"));
+    case "toggle-right-sidebar": return toggleRightSidebar();
     case "toggle-problems": return setProblems($("pane-netlist").classList.contains("problems-folded"));
-    case "panel-hide": return setSidebar(false);
+    case "panel-hide": return hideAllSidebars();
     case "panel-files":
     case "panel-netlist":
     case "panel-hierarchy":
@@ -331,7 +337,7 @@ export function isChecked(id) {
 // Solve and Respace act on the level shown: not on one written in a file of an earlier version, which the core does not read
 const SOLVES_SHOWN = new Set(["solve", "solve-respace"]);
 export const isEnabled = (id) => id === "comment-pen" || id === "comment-eraser" ? COMMENT_TOOLS.includes(id.slice(8))
-  : SOLVES_SHOWN.has(id) ? !oldLevelShown() : id === "check-all-files" ? canCheckAll() : id === "panel-hide" ? !$("app").classList.contains("sidebar-hidden") : id === "find-text" ? !!doc && !editing : id === "discard-edits" ? editing : id === "edit-params" ? canEditParams() : id !== "descend-new-window" || canOpen(selected);
+  : SOLVES_SHOWN.has(id) ? !oldLevelShown() : id === "check-all-files" ? canCheckAll() : id === "panel-hide" ? anySidebarOpen() : id === "find-text" ? !!doc && !editing : id === "discard-edits" ? editing : id === "edit-params" ? canEditParams() : id !== "descend-new-window" || canOpen(selected);
 export function setEnabled(id, on) {
   enabled.set(id, on);
   shell?.setEnabled?.(id, on);

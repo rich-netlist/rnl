@@ -80,8 +80,8 @@ export function setBackground(mode, { persist = true } = {}) {
   setCheck("background-light", !dark);
   setCheck("background-dark", dark);
   drawingHighlights();
-  const ink = getComputedStyle(document.body).getPropertyValue("--fg").trim();
-  document.body.style.setProperty("--drawing-ink", dark ? darkColour(ink) : ink);
+  const lightInk = getComputedStyle(document.documentElement).getPropertyValue("--light-fg").trim() || "#1d1d1f";
+  document.body.style.setProperty("--drawing-ink", dark ? darkColour(lightInk) : lightInk);
   for (const svg of document.querySelectorAll("#canvas > svg, .thumb svg, .symbol-preview svg")) colourDrawing(svg);
   refreshGridColours();
   globalThis.dispatchEvent?.(new Event("background-colors"));

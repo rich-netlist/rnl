@@ -21,8 +21,12 @@ const cards = new Map(); // visible thread key -> element; null is the single ne
 let scope = null;
 let composing = null; // the floating draft, independent of the one in the panel
 
-export const panelOpen = () => !$("pane-comments").hidden
-  && !app.classList.contains("sidebar-hidden") && !app.classList.contains("minimal");
+export const panelOpen = () => {
+  const pane = $("pane-comments");
+  const host = pane.closest(".sidebar");
+  if (!host || pane.hidden || app.classList.contains("minimal")) return false;
+  return !app.classList.contains(host.id === "sidebar-right" ? "sidebar-right-hidden" : "sidebar-hidden");
+};
 
 // Keep the front card's existing DOM id for callers that address the current dialog.
 function raise(id) {

@@ -8,7 +8,7 @@ import { append, m, setAttr, setText } from "./i18n.js";
 // positions lists every object, so the shell's core draws the objects of a part when the list adds
 // it (`shell.unplacedDrawings`), and a Document that carries them is drawn from itself.
 
-import { setPane, setSidebar } from "./panels.js";
+import { showPane } from "./panels.js";
 import { colourDrawing } from "./background.js";
 import { select } from "./selection.js";
 import { shell } from "./shell.js";
@@ -182,7 +182,7 @@ function pick(u) {
   select(o, "list");
   const lines = doc.objects[o].lines;
   if (!lines) return;
-  setPane("netlist");
+  showPane("netlist", { focus: false });
   revealLine(lines[0], lines[1], true);
 }
 
@@ -209,6 +209,5 @@ search.addEventListener("keydown", (e) => {
 // the status bar says how many are not drawn: it opens the list
 $("status").addEventListener("click", () => {
   if (!$("status").classList.contains("opens-unplaced")) return;
-  setSidebar(true);
-  setPane("unplaced");
+  showPane("unplaced", { focus: false });
 });

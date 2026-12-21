@@ -8,7 +8,7 @@ import { setPathText } from "./source-path.js";
 import { isDark, mutedColour } from "./background.js";
 import { objectUsages, relatedUsages } from "./usage-table.js";
 import { FRAME_STEP, frameSteps, TITLE_ROW, titleRows } from "./frame-layout.js";
-import { setPane } from "./panels.js";
+import { showPane } from "./panels.js";
 import { revealLine } from "./text.js";
 import { constraintBox } from "./constraint-box.js";
 import { paintOrigins, startOrigins } from "./origins.js";
@@ -191,6 +191,8 @@ export function overlayChoices() {
     each: new Map(usages().map((u) => [u.object, { visible: visible(u), color: setting(u).color }])),
   };
 }
+/** Whether the Solve panel's group frames overlay is shown. */
+export const groupsVisible = () => groupsShown;
 function remember(u) {
   const key = keyOf(u);
   preferences.delete(key);
@@ -206,6 +208,7 @@ function change(u, values) {
   repaint();
 }
 function repaint() { if (context) paintUsages(...context); }
+const notifyOverlays = () => globalThis.dispatchEvent?.(new Event("overlays-changed"));
 /** A group's colour and whether its frame is shown, as its check keeps them (the frames are drawn while Group frames is on). */
 export const groupLook = (u) => ({ color: setting(u).color, visible: setting(u).visible });
 export function setGroupVisible(u, visible) { change(u, { visible }); }
@@ -236,6 +239,7 @@ export function startUsages() {
   const height = Math.max(80, Math.min(800, Number(load("usage-list-height", 240)) || 240));
   document.documentElement.style.setProperty("--usage-list-h", `${height}px`);
   renderUsages();
+  notifyOverlays();
 }
 /**
  * Show or hide usages and current directions as a manifest's display settings say (display.js):
@@ -246,6 +250,7 @@ export function showOverlays({ usages, currents }) {
   if (typeof currents === "boolean") { currentsShown = currents; setCheck("toggle-currents", currentsShown); }
   revision++;
   repaint();
+  notifyOverlays();
 }
 export function toggleUsages() {
   shown = !shown;
@@ -253,6 +258,7 @@ export function toggleUsages() {
   setCheck("toggle-usages", shown);
   revision++;
   repaint();
+  notifyOverlays();
 }
 /** Show or hide the frames of the groups, the Solve panel's Group frames: `value` true or false, or inverted when omitted. */
 export function toggleGroups(value) {
@@ -262,6 +268,7 @@ export function toggleGroups(value) {
   if (box) box.checked = groupsShown;
   revision++;
   repaint();
+  notifyOverlays();
 }
 /** The Usage panel's Hide duplicate usages, on or off: `value` true or false, or inverted when omitted. */
 export function toggleDuplicatesHidden(value) {
@@ -277,6 +284,7 @@ export function toggleCurrents() {
   setCheck("toggle-currents", currentsShown);
   revision++;
   repaint();
+  notifyOverlays();
 }
 
 function checkbox(label, checked, action) {
@@ -418,7 +426,7 @@ function renderDetail() {
       append(detail, objectUsages(doc, selected, {
         select: (usage) => select(usage, "usage"),
         hover: highlightUsage,
-        reveal: (file, line) => { setPane("netlist"); revealLine(file, line, true); },
+        reveal: (file, line) => { showPane("netlist", { focus: false }); revealLine(file, line, true); },
       }));
       return;
     }

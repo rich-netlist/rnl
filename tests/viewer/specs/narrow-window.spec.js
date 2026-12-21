@@ -110,15 +110,17 @@ test.describe("700 pixels wide, beside the drawing", () => {
     await viewer.open("04-hierarchy", { platform: "desktop" });
     const sidebar = await page.locator("#sidebar").boundingBox();
     expect(sidebar.width).toBe(315);
-    expect((await page.locator("#canvas").boundingBox()).width).toBeGreaterThanOrEqual(380);
+    // 700 - 315 sidebar - 5 splitter - 18 collapsed right rail = 362 px for the drawing.
+    expect((await page.locator("#canvas").boundingBox()).width).toBeGreaterThanOrEqual(360);
   });
 
   test.describe("with a width the user gave", () => {
-    test.use({ keptSettings: { "sidebar-width": 420 } });
+    test.use({ keptSettings: { "sidebar-width": 380 } });
 
     test("the side panel keeps it", async ({ page, viewer }) => {
       await viewer.open("04-hierarchy", { platform: "desktop" });
-      expect((await page.locator("#sidebar").boundingBox()).width).toBe(420);
+      expect((await page.locator("#sidebar").boundingBox()).width).toBe(380);
+      expect((await page.locator("#canvas").boundingBox()).width).toBeGreaterThanOrEqual(280);
     });
   });
 });

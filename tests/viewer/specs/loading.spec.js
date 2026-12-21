@@ -21,8 +21,11 @@ test("native smoke pixel checks reject missing content even with a valid DOM and
     const c=document.createElement('canvas'); c.width=innerWidth; c.height=innerHeight;
     const image=new Image(); image.src=`data:image/png;base64,${png}`; await image.decode();
     const ctx=c.getContext('2d'); ctx.drawImage(image,0,0,c.width,c.height);
-    const r=document.getElementById('source').getBoundingClientRect();
-    ctx.fillStyle='#232327'; ctx.fillRect(r.x,r.y,r.width,r.height);
+    const source = document.getElementById('source');
+    const r = source.getBoundingClientRect();
+    const [red = 255, green = 255, blue = 255] = getComputedStyle(source).backgroundColor.match(/\d+/g)?.map(Number) || [];
+    ctx.fillStyle = (red + green + blue) / 3 < 128 ? '#FFFFFF' : '#232327';
+    ctx.fillRect(r.x, r.y, r.width, r.height);
     return c.toDataURL('image/png').split(',')[1];
   }, (await page.screenshot()).toString('base64'));
   const blank = await page.evaluate(screenshotEvidence, solid);

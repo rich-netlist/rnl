@@ -119,16 +119,18 @@ for (const platform of ["desktop", "web"]) {
   test(`${platform}: digits select panes and reopen the collapsed sidebar without rebuilding`, async ({ page, viewer }) => {
     await viewer.open("04-hierarchy", { platform });
     const builds = await viewer.builds();
+    const leftPanes = new Set(["files", "netlist", "hierarchy"]);
     for (const [i, pane] of panes.entries()) {
-      await page.keyboard.press("Control+B");
-      await expect(page.locator("#sidebar")).toBeHidden();
+      const isLeft = leftPanes.has(pane);
+      await page.keyboard.press(isLeft ? "Control+B" : "Control+Shift+B");
+      await expect(page.locator(isLeft ? "#sidebar" : "#sidebar-right")).toBeHidden();
       await page.keyboard.press(String(i + 1));
       await expect(page.locator(`#pane-${pane}`)).toBeVisible();
       await expect(page.locator(`#tab-${pane}`)).toBeFocused();
       await expect(page.locator(`#tab-${pane}`)).toHaveAttribute("aria-selected", "true");
       await expect(page.locator(`#tab-${pane} .tab-key`)).toHaveText(String(i + 1));
-      expect(await viewer.stored("sidebar-shown")).toBe(true);
-      expect(await page.evaluate(() => window.viewer.checked("toggle-netlist"))).toBe(true);
+      expect(await viewer.stored(isLeft ? "sidebar-shown" : "sidebar-right-shown")).toBe(true);
+      expect(await page.evaluate((cmd) => window.viewer.checked(cmd), isLeft ? "toggle-netlist" : "toggle-right-sidebar")).toBe(true);
     }
     // the Solve view is on both platforms, with the constraints of the netlist; only the desktop can solve
     await expect(page.locator("#solve-report")).toContainText(platform === "desktop" ? "Run Solve (F9)" : "There are no constraints to show");
@@ -203,12 +205,18 @@ test("digits switch from lists and the symbol viewer, and native menu commands o
 
 test("panel shortcuts work with no open netlist and the badges fit a narrow sidebar", async ({ page, viewer }) => {
   await viewer.open(null, { platform: "desktop" });
-  await page.evaluate(async () => (await import("./panels.js")).setSidebarWidth(220));
+  await page.evaluate(async () => {
+    const p = await import("./panels.js");
+    p.setSidebarWidth(220);
+    p.setRightSidebarWidth(220);
+  });
+  const leftPanes = new Set(["files", "netlist", "hierarchy"]);
   for (const [i, pane] of panes.entries()) {
     await page.keyboard.press(String(i + 1));
     await expect(page.locator(`#pane-${pane}`)).toBeVisible();
     const tab = page.locator(`#tab-${pane}`);
-    const [box, key, side] = await Promise.all([tab.boundingBox(), tab.locator(".tab-key").boundingBox(), page.locator("#sidebar").boundingBox()]);
+    const host = page.locator(leftPanes.has(pane) ? "#sidebar" : "#sidebar-right");
+    const [box, key, side] = await Promise.all([tab.boundingBox(), tab.locator(".tab-key").boundingBox(), host.boundingBox()]);
     expect(box.x + box.width).toBeLessThanOrEqual(side.x + side.width);
     expect(key.x).toBeGreaterThanOrEqual(box.x);
     expect(key.x + key.width).toBeLessThan(box.x + 14);

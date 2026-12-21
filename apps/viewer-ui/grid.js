@@ -62,6 +62,7 @@ export function setGrid(changes, { persist = true } = {}) {
   setCheck("grid-lines", settings.shown && settings.style === "lines");
   setCheck("grid-axes", settings.axes);
   paint();
+  globalThis.dispatchEvent?.(new Event("grid-changed"));
 }
 
 /** Run a command of the Grid submenu. */
@@ -178,6 +179,10 @@ function paint() {
 
 // the colours follow the colour scheme, and the canvas the pixels of the screen it is on
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  colours = null;
+  paint();
+});
+window.addEventListener("ui-theme-changed", () => {
   colours = null;
   paint();
 });

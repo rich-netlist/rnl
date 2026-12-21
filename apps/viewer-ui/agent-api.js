@@ -9,6 +9,7 @@
 import { m, locale, setLanguage, translate, uiLanguages } from "./i18n.js";
 import { EMBED_COMMANDS, isChecked, isEnabled, offeredCommands, runCommand } from "./commands.js";
 import { isDark, setBackground } from "./background.js";
+import { setUiTheme, uiTheme, UI_THEMES } from "./theme.js";
 import { modal } from "./dialog.js";
 import { reloadsChanged, setReloadChanged } from "./disk-changes.js";
 import { note } from "./editor.js";
@@ -61,6 +62,11 @@ const SETTINGS = {
     valid: (v) => v === "light" || v === "dark",
     set: (v) => setBackground(v),
     get: () => (isDark() ? "dark" : "light"),
+  },
+  theme: {
+    valid: (v) => UI_THEMES.includes(v),
+    set: (v) => setUiTheme(v),
+    get: () => uiTheme(),
   },
   // the grid's settings, as View › Grid › Grid Settings sets them: any of shown, style, spacing, major and axes
   grid: {
@@ -614,7 +620,7 @@ function changed() {
     }
   });
 }
-for (const event of ["document-shown", "viewer-level", "viewer-selection", "viewer-file", "open-finished", "file-checks", "language-changed", "viewer-minimal"]) {
+for (const event of ["document-shown", "viewer-level", "viewer-selection", "viewer-file", "open-finished", "file-checks", "language-changed", "viewer-minimal", "ui-theme-changed"]) {
   window.addEventListener(event, changed);
 }
 
