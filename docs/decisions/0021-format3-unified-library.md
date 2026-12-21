@@ -2,6 +2,8 @@
 
 Status: accepted (targeted for core and Viewer 0.7.0).
 
+See the [Format 3 manifest specification](../manifest-format-3.md) for the public JSON contract and examples.
+
 ## Context
 
 Format 1 (flat file snapshots with URLs, SHA-256 checksums and project ZIP archives) and Format 2
