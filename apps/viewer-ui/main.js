@@ -12,11 +12,11 @@ import "./comment-files.js";
 import { setOpenCommentFilesDirectly } from "./comment-bar.js";
 import { networkAccessEnabled } from "./network.js";
 import { startPreload } from "./preload.js";
-import { startUsages } from "./usages.js";
+import { groupsVisible, overlayChoices, startUsages, toggleGroups } from "./usages.js";
 import { startNetlistColors } from "./netlist-colors.js";
 import { setBackground } from "./background.js";
 import { viewerToolbar } from "./canvas-tools.js";
-import { command, isChecked, isEnabled, runStartupShortcuts, setCheck, startCommands } from "./commands.js";
+import { command, isChecked, runStartupShortcuts, setCheck, startCommands } from "./commands.js";
 import { setUiTheme, uiTheme } from "./theme.js";
 import { closeRequested, note } from "./editor.js";
 import { setReloadChanged, watchDisk } from "./disk-changes.js";
@@ -103,12 +103,13 @@ async function start() {
   await startCommands();
   if (!shell.panel) {
     $("canvas").append(viewerToolbar({
-      hasSolve: !!shell.solve,
-      hasMinimal: !shell.embed && !shell.panel,
       onCommand: command,
+      onToggleGroups: () => toggleGroups(),
       isGridShown: () => gridState().shown,
+      isUsagesShown: () => overlayChoices().usages,
+      isGroupsShown: groupsVisible,
+      isCurrentsShown: () => overlayChoices().currents,
       isMinimalOn: isMinimal,
-      isSolveEnabled: () => isEnabled("solve"),
     }));
   }
   // the Library's files, without waiting for the core to index them (each build waits for that)

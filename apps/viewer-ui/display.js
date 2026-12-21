@@ -15,7 +15,7 @@ import { gridSettings, setGrid } from "./grid.js";
 import { hoverNamesOn, hoverRolesOn, setHoverNames, setHoverRoles } from "./hover.js";
 import { layoutShown, toggleLayout } from "./layout-frame.js";
 import { netLabelsShown, setNetLabels } from "./net-labels.js";
-import { COLOR_FIELDS, DEFAULT_COLORS, currentColors, showColors, showOwnColors } from "./netlist-colors.js";
+import { COLOR_FIELDS, currentColors, defaultColorsFor, showColors, showOwnColors } from "./netlist-colors.js";
 import { originsShown, setOrigins } from "./origins.js";
 import { skeletonSymbolsShown, skeletonWiresShown, toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js";
 import { overlayChoices, showOverlays } from "./usages.js";
@@ -158,7 +158,8 @@ async function chooseDisplay(display, name, list, has) {
 /** The display settings as the page shows them now, as a manifest records them. */
 export function currentDisplay() {
   const display = { background: isDark() ? "dark" : "light" };
-  const colors = Object.fromEntries(Object.entries(currentColors()).filter(([name, c]) => c !== DEFAULT_COLORS[name]));
+  const defaults = defaultColorsFor();
+  const colors = Object.fromEntries(Object.entries(currentColors()).filter(([name, c]) => c !== defaults[name]));
   if (Object.keys(colors).length) display.colors = colors;
   if (!hoverNamesOn()) display.names = false;
   if (hoverRolesOn()) display.roles = true;

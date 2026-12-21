@@ -234,9 +234,13 @@ test("full-mode vertical floating toolbar works, stays non-overlapping in Minima
     "viewer-zoom-out",
     "viewer-grid",
     "viewer-background",
-    "viewer-solve",
-    "viewer-minimal",
+    "viewer-usages",
+    "viewer-groups",
+    "viewer-currents",
   ]);
+  await expect(bar.locator(".toolbar-sep")).toHaveCount(1);
+  await expect(page.locator("#viewer-solve")).toHaveCount(0);
+  await expect(page.locator("#viewer-minimal")).toHaveCount(0);
 
   // Zoom in, zoom out, fit
   const fitted = await viewer.viewBox();
@@ -263,8 +267,38 @@ test("full-mode vertical floating toolbar works, stays non-overlapping in Minima
   await expect(page.locator("body")).toHaveAttribute("data-background", "dark");
   expect(await page.evaluate(() => window.viewer.theme)).toBe("system");
 
-  // Minimal toggle hides #viewer-toolbar and shows #minimal-toolbar with zero overlap
-  await page.locator("#viewer-minimal").click();
+  // Overlay toggles (Usage, Group, Current directions) sync bidirectionally with shortcuts and panel controls.
+  const usagesBtn = page.locator("#viewer-usages");
+  const groupsBtn = page.locator("#viewer-groups");
+  const currentsBtn = page.locator("#viewer-currents");
+  await expect(usagesBtn).toHaveAttribute("aria-pressed", "false");
+  await usagesBtn.click();
+  await expect(usagesBtn).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-usages"))).toBe(true);
+  await page.locator("#canvas").click({ position: { x: 8, y: 8 } });
+  await page.keyboard.press("Control+r");
+  await expect(usagesBtn).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-usages"))).toBe(false);
+
+  await expect(groupsBtn).toHaveAttribute("aria-pressed", "false");
+  await groupsBtn.click();
+  await expect(groupsBtn).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("7");
+  await expect(page.locator("#solve-group-frames")).toBeChecked();
+  await page.locator("#solve-group-frames").uncheck();
+  await expect(groupsBtn).toHaveAttribute("aria-pressed", "false");
+
+  await expect(currentsBtn).toHaveAttribute("aria-pressed", "false");
+  await currentsBtn.click();
+  await expect(currentsBtn).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-currents"))).toBe(true);
+  await page.locator("#canvas").click({ position: { x: 8, y: 8 } });
+  await page.keyboard.press("Shift+R");
+  await expect(currentsBtn).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-currents"))).toBe(false);
+
+  // Minimal mode hides #viewer-toolbar and shows #minimal-toolbar with zero overlap
+  await page.keyboard.press("m");
   await expect(page.locator("#app")).toHaveClass(/\bminimal\b/);
   await expect(page.locator("#viewer-toolbar")).toBeHidden();
   await expect(page.locator(".minimal-toolbar")).toBeVisible();
@@ -304,11 +338,16 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
   const readColors = () => page.evaluate(() => {
     const root = getComputedStyle(document.documentElement);
     const body = getComputedStyle(document.body);
+    const source = getComputedStyle(document.getElementById("source"));
+    const rnlLine = document.querySelector("#source .rnl-line:not(.semantic-rnl):not(.inactive-line)");
     return {
       dataTheme: document.documentElement.dataset.theme,
       dataBg: document.body.dataset.background,
       uiBg: root.getPropertyValue("--bg").trim(),
       uiPanel: root.getPropertyValue("--panel").trim(),
+      sourceBg: source.backgroundColor,
+      sourceColor: source.color,
+      rnlBg: rnlLine ? getComputedStyle(rnlLine).backgroundColor : "",
       canvasBg: body.getPropertyValue("--drawing-background").trim(),
       drawingInk: body.getPropertyValue("--drawing-ink").trim(),
       drawingAccent: body.getPropertyValue("--drawing-accent").trim(),
@@ -335,20 +374,31 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
   await pickTheme("theme-light");
   await pickBackground("background-light");
   let c = await readColors();
-  expect(c).toMatchObject({ dataTheme: "light", dataBg: "light", uiBg: "#f4f4f2", canvasBg: "#ffffff", drawingInk: "#1d1d1f" });
+  expect(c).toMatchObject({
+    dataTheme: "light", dataBg: "light", uiBg: "#f4f4f2",
+    sourceBg: "rgb(255, 255, 255)", sourceColor: "rgb(0, 0, 0)", rnlBg: "rgb(225, 254, 233)",
+    canvasBg: "#ffffff", drawingInk: "#1d1d1f",
+  });
 
-  // 2. Dark UI + Light Canvas (critical contrast regression check: --drawing-ink and --drawing-accent MUST stay dark!)
+  // 2. Dark UI + Light Canvas (netlist follows dark UI, while --drawing-ink and --drawing-accent stay dark!)
   await pickTheme("theme-dark");
   c = await readColors();
-  expect(c).toMatchObject({ dataTheme: "dark", dataBg: "light", uiBg: "#1f1f22", canvasBg: "#ffffff", drawingInk: "#1d1d1f", drawingAccent: "#14345c" });
+  expect(c).toMatchObject({
+    dataTheme: "dark", dataBg: "light", uiBg: "#1f1f22",
+    sourceBg: "rgb(27, 28, 32)", sourceColor: "rgb(228, 230, 235)", rnlBg: "rgb(26, 46, 34)",
+    canvasBg: "#ffffff", drawingInk: "#1d1d1f", drawingAccent: "#14345c",
+  });
 
-  // 3. Light UI + Dark Canvas
+  // 3. Light UI + Dark Canvas (netlist stays light while schematic switches to dark canvas)
   await pickTheme("theme-light");
   await pickBackground("background-dark");
   c = await readColors();
   expect(c.dataTheme).toBe("light");
   expect(c.dataBg).toBe("dark");
   expect(c.uiBg).toBe("#f4f4f2");
+  expect(c.sourceBg).toBe("rgb(255, 255, 255)");
+  expect(c.sourceColor).toBe("rgb(0, 0, 0)");
+  expect(c.rnlBg).toBe("rgb(225, 254, 233)");
   expect(c.canvasBg).toBe("#18181c");
   expect(c.drawingInk).not.toBe("#1d1d1f");
   expect(c.drawingAccent).toBe("#8fb4e6");
@@ -359,6 +409,9 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
   expect(c.dataTheme).toBe("dark");
   expect(c.dataBg).toBe("dark");
   expect(c.uiBg).toBe("#1f1f22");
+  expect(c.sourceBg).toBe("rgb(27, 28, 32)");
+  expect(c.sourceColor).toBe("rgb(228, 230, 235)");
+  expect(c.rnlBg).toBe("rgb(26, 46, 34)");
   expect(c.canvasBg).toBe("#18181c");
   expect(c.drawingInk).not.toBe("#1d1d1f");
 
@@ -376,11 +429,11 @@ test("View > Theme and View > Background are strictly decoupled across all 4 com
 
   // Explicit light ignores OS dark mode, while system follows live OS colorScheme switches immediately.
   await page.emulateMedia({ colorScheme: "dark" });
-  expect((await readColors()).uiBg).toBe("#f4f4f2");
+  expect(await readColors()).toMatchObject({ uiBg: "#f4f4f2", sourceBg: "rgb(255, 255, 255)" });
   await pickTheme("theme-system");
-  expect((await readColors()).uiBg).toBe("#1f1f22");
+  expect(await readColors()).toMatchObject({ uiBg: "#1f1f22", sourceBg: "rgb(27, 28, 32)" });
   await page.emulateMedia({ colorScheme: "light" });
-  expect((await readColors()).uiBg).toBe("#f4f4f2");
+  expect(await readColors()).toMatchObject({ uiBg: "#f4f4f2", sourceBg: "rgb(255, 255, 255)" });
 
   // In-canvas links (.empty .solve-link and .canvas .old-version-link) follow drawing background and stay transparent on hover.
   await viewer.open("va-top", { platform: "desktop" });

@@ -83,6 +83,18 @@
 }
 
 :root[data-theme="dark"] {
+  --netlist-component: #6CB6FF;
+  --netlist-net: #FF7B72;
+  --netlist-rnl: #1A2E22;
+  --netlist-keyword: #F2F4F8;
+  --netlist-definition: #7EE787;
+  --netlist-local: #B392F0;
+  --netlist-string: #D8A8C8;
+  --netlist-parameter: #8CC2FF;
+  --netlist-free: #9A9FA8;
+  --netlist-text: #E4E6EB;
+  --netlist-background: #1B1C20;
+  --netlist-highlight: #FF922B;
   --bg: #1f1f22;
   --panel: var(--dark-panel);
   --fg: var(--dark-fg);
@@ -120,6 +132,18 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
+    --netlist-component: #6CB6FF;
+    --netlist-net: #FF7B72;
+    --netlist-rnl: #1A2E22;
+    --netlist-keyword: #F2F4F8;
+    --netlist-definition: #7EE787;
+    --netlist-local: #B392F0;
+    --netlist-string: #D8A8C8;
+    --netlist-parameter: #8CC2FF;
+    --netlist-free: #9A9FA8;
+    --netlist-text: #E4E6EB;
+    --netlist-background: #1B1C20;
+    --netlist-highlight: #FF922B;
     --bg: #1f1f22;
     --panel: var(--dark-panel);
     --fg: var(--dark-fg);
@@ -974,6 +998,7 @@ body[data-background="dark"] .canvas {
 .viewer-toolbar { max-height: calc(100% - 16px); overflow-y: auto; scrollbar-width: none; }
 .viewer-toolbar::-webkit-scrollbar { display: none; }
 .viewer-toolbar button { flex: none; }
+.canvas-toolbar .toolbar-sep { height: 1px; margin: 2px 3px; background: var(--line); flex: none; }
 #app.minimal .viewer-toolbar,
 body.embed .viewer-toolbar,
 body.viewer-panel .viewer-toolbar { display: none; }
@@ -1236,7 +1261,7 @@ body[data-background="dark"] .module-card, body[data-background="dark"] .entry-c
 .obj.hl, .obj.hl * { color: var(--select); }
 .obj.hl { text-decoration: underline; text-decoration-color: var(--select); text-underline-offset: 2px; }
 
-/* Netlist colours stay with the configured palette, independent of UI/drawing themes. */
+/* Netlist colours follow the active UI theme's configured palette, independent of the drawing background. */
 .source, .symbol-definition {
   color: var(--netlist-text);
   background: var(--netlist-background);
