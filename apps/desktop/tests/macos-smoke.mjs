@@ -120,6 +120,11 @@ const text=r=>r.words.map(w=>w.text).join(' ');
 // its Close button; and whether it is there at all, by its title.
 const aboutShown=r=>/RNL\s*core/i.test(text(r)) || (/About RNL Viewer/.test(text(r)) && /\bClose\b/.test(text(r)));
 const aboutOpen=r=>/About RNL Viewer/.test(text(r));
+// Network Access consent dialog (offline by default) and Check for Updates result dialog.
+const updatesOpen=r=>/Check for Updates/i.test(text(r));
+const updatesShown=r=>updatesOpen(r) && /latest|newer|available|no release|could not/i.test(text(r));
+const consentOpen=r=>!updatesOpen(r) && /Network Access/i.test(text(r));
+const consentShown=r=>consentOpen(r) && /api\.github\.com/i.test(text(r)) && /Allow for this session/i.test(text(r));
 const drawn=(r,left=0.38)=>{
   const labels=r.words.filter(w=>w.x>left), amps=labels.filter(w=>/\bam[il]?p\b/.test(w.text));
   // X1/X2 are only ~10 pixels high on the runner's 1024px desktop and Vision can omit them.
@@ -147,8 +152,27 @@ try {
   await observe('sidebar-hidden',r=>!r.words.some(w=>w.x<0.35 && /Netlist/.test(w.text)) && drawn(r,0.03));
   key('b','using command down');
   await observe('sidebar-restored',r=>r.words.some(w=>w.x<0.35 && /Netlist/.test(w.text)) && drawn(r));
-  await choose('Help','Check for Updates...','updates',r=>/Check for Updates/.test(text(r)) && /latest|newer|available|no release|could not/i.test(text(r)));
-  osa('tell application "System Events" to key code 53');
+  await choose('Help','Check for Updates...','network-consent',consentShown,consentOpen);
+  await dismiss('network-consent',r=>!consentOpen(r) && drawn(r));
+  await choose('Help','Check for Updates...','network-consent-grant',consentShown,consentOpen);
+  let consentDismissed=false;
+  for(let attempt=1;attempt<=3;attempt++) {
+    let sendReturn=true;
+    if(attempt>1) {
+      const seen=peek('network-consent-granted');
+      if(seen && !consentOpen(seen)) { consentDismissed=true; break; }
+      sendReturn=Boolean(seen && consentOpen(seen));
+    }
+    if(sendReturn) {
+      await toFront();
+      osa('tell application "System Events" to key code 36');
+    }
+    try { await observe('network-consent-granted',r=>!consentOpen(r),5); consentDismissed=true; break; }
+    catch { console.log(`network-consent: Return ${attempt} left the box open`); }
+  }
+  assert.ok(consentDismissed,'The Network Access consent dialog stayed open after three Returns');
+  await observe('updates',updatesShown,30);
+  await dismiss('updates',r=>!updatesOpen(r) && drawn(r));
   key('q','using control down');
   await observe('editing',r=>/Apply and Exit/.test(text(r)));
   key('a','using command down'); key('c','using command down');

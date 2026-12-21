@@ -36,10 +36,10 @@ let color = CGColorSpaceCreateDeviceRGB()
 let ctx = CGContext(data:&bytes,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,
                     space:color,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
 ctx.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
-// Schematic region excludes the left source pane, toolbar, title and window border.
+// Schematic region excludes the left/right sidebars, floating canvas tools, title and window border.
 var ink=0, total=0
 for y in Int(Double(height)*0.12)..<Int(Double(height)*0.88) {
-    for x in Int(Double(width)*0.40)..<Int(Double(width)*0.96) {
+    for x in Int(Double(width)*0.42)..<Int(Double(width)*0.72) {
         let i=(y*width+x)*4; total += 1
         if bytes[i]<100 && bytes[i+1]<100 && bytes[i+2]<100 { ink += 1 }
     }
