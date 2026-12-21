@@ -87,6 +87,33 @@ manually maintained full-standard copy in this skill.
 
 ## The `rnl` command
 
+### Format 3 manifests
+
+Use Core 0.7.0 or later for these commands. Check `rnl --version` first.
+For a design supplied as a library, keep its manifest as the input so that
+relative includes, packages, subcircuit variants and symbols resolve in context.
+See the [Format 3 specification and migration examples](https://github.com/rich-netlist/rnl/blob/main/docs/manifest-format-3.md).
+Read existing Format 1 and Format 2 inputs as supplied. Generate Format 3 for new exports.
+
+```sh
+rnl check --offline --manifest analog.rnl.json
+rnl view --manifest analog.rnl.json --entry tb/top.sp
+rnl render --manifest analog.rnl.json --entry tb/top.sp --flylines -o drawings
+rnl solve --manifest demo.zip -o solved
+```
+
+- Select a logical path from `files` with `--entry`. Otherwise the CLI uses
+  `entries[0]`. Repeat `--manifest` to apply Format 3 patches in order.
+- Network access defaults to off. Use `--offline` to forbid it explicitly.
+  Only for an authorized HTTPS source, use `--allow-network` instead, for example
+  `rnl check --allow-network --manifest https://example.org/analog.rnl.json`.
+  Inspect the URL and any declared dependencies before requesting access.
+- For a project ZIP, pass the archive directly. Write solved files to a new
+  directory. For local files on disk, use `--with-comments` to copy matching
+  companion comment files.
+  For each file, a manifest format selects its parser. An explicit CLI
+  `--format PATH=rnl` additionally registers the file as a package.
+
 ### Download a ready-to-run CLI
 
 These links select Core 0.6.7. Check the archive and the checksum file from the same release. The archives contain the executable, MIT, CC0 and OFL licences
@@ -758,6 +785,36 @@ Use `--url-file` on a **fresh** `push` to save the new session's header lines (m
    spurious conflict. Run `--panel-exec` to invoke allowed viewer commands such
    as `export-png` or `export-svg` (returning image bytes to the CLI with `--out FILE`
    instead of triggering a browser download).
+
+### Format 3 in a panel
+
+Manifest pushes and the library commands require Viewer 0.7.0 or later.
+Set `SKILL_DIR` to the installed skill directory and `PANEL_URL_FILE` to a fresh
+private path as in the [panel workflow](#ephemeral-panel-mode-shellpanel-default).
+Start the push in the background, open the URL while the helper is waiting,
+then run `library-state` after the push completes.
+
+```sh
+node "$SKILL_DIR/scripts/panel.mjs" push --manifest analog.rnl.json --entry tb/top.sp --url-file "$PANEL_URL_FILE" &
+# Open the private URL in the panel, then wait for the push to finish.
+wait "$!"
+node "$SKILL_DIR/scripts/panel.mjs" exec --url-file "$PANEL_URL_FILE" library-state
+```
+
+`--entry` selects a logical path in a local manifest. With an explicit entry or
+more than 128 files, the panel can receive a partial snapshot. Pull pending
+comments before switching entries, then push again with `--from-url-file`,
+`--manifest` and the new `--entry`. The panel cannot browse the host filesystem.
+
+[Discover the available commands](#operating-the-viewer-for-the-user) first.
+Use the returned `mountId` and `logicalPath` values for changes.
+
+| Command | Use |
+| --- | --- |
+| `library-state` | Inspect the session, mounted libraries, active entries, files and overrides. Pass `mountId` to inspect one scope. |
+| `library-load` | Supply exactly one of `manifest`, an authorized local `path` or an HTTPS `url`. The panel accepts only an inline Format 3 `manifest` with `text` for every file. Optional `entry` selects a file. `applyConfig` defaults to false. |
+| `set-redirect` | Pass `mountId`, referring `logicalPath`, `kind` (`include`, `package` or `subckt`), `match` and target `to` in that scope. To clear this override, pass `clear=true` in place of `to`. |
+| `library-remove` | Pass `mountId` and `logicalPath` to exclude one file. Omitting `logicalPath` removes the entire mount or clears the session. Confirm that scope before acting. |
 
 ### Alternative: long-lived serve mode (`?shell=local`)
 
