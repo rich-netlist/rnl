@@ -1,5 +1,6 @@
 # Documentation map
 
+- [RNL Manifest Format 3](manifest-format-3.md) specifies library and project files, lookup rules, patches, host integration and migration from Format 2.
 - [Release procedures](releases.md) cover the independent core, Viewer and language lines, build rehearsals, downloads and publication recovery.
 
 - [Toolchain architecture](rnl-toolchain-architecture.md) is the proposal for the runtime, solver, viewer/editor, repository layout, and distribution. It records requirements and recommendations, not an implemented system.
