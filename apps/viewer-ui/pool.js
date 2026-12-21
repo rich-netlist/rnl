@@ -18,7 +18,7 @@ import { entrySource, workspaceId } from "./visit-source.js";
 import { libraryKey, manifestPath, unitOf, unitSource } from "./units.js";
 import { chooseLibraryEntry } from "./library-open.js";
 import { bindings, doc as shownDoc } from "./state.js";
-import { isIsolatedSource, isRemoteSource } from "./network.js";
+import { NetworkFetchError, formatNetworkFailureParagraphs, isIsolatedSource, isRemoteSource } from "./network.js";
 import { parseIncludeDirective } from "./text-lines.js";
 import {
   SESSION_MOUNT_ID,
@@ -37,7 +37,9 @@ import {
 import {
   applyPlainSessionOverrides,
   chooseMountEntry,
+  mergeManifestsViaRust,
   openMountEntry,
+  parseManifestViaRust,
   rebuildActiveMount,
   setSessionContextProviders,
 } from "./manifest-engine.js";
@@ -69,8 +71,10 @@ let sessionVisualOrder = [];
 let sessionOrderMode = "manifest";
 // currently inspected item for the bottom lightweight read-only details card (`#library-details`)
 let inspected = null;
-// active drag state for cross-browser drag-and-drop reordering (L2 headers, L3 PATH groups, within-group files)
+// active pointer-drag state & metadata for cross-browser/WebView2 reordering (L2 headers, L3 PATH groups, file rows)
 let dragState = null;
+const dragMeta = new WeakMap();
+let suppressDragClick = false;
 // active floating dropdown menu (library `⋯`, Reset Order, or attached dependency context menu)
 let activeLibMenu = null;
 
@@ -353,42 +357,126 @@ function renderDetailsCard() {
   append(card, head, list);
 }
 
-/** Attach HTML5 drag-and-drop listeners to a reorderable item (L2 header, L3 PATH group, or file row). */
-function wireDrag(el, { kind, groupKey, index, mountId, onDrop }) {
-  el.draggable = true;
-  el.classList.add("lib-draggable");
-  el.addEventListener("dragstart", (e) => {
-    dragState = { kind, groupKey, index, mountId };
-    el.classList.add("dragging");
-    if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", JSON.stringify(dragState));
+function clearDragIndicator() {
+  if (dragState?.targetEl) {
+    dragState.targetEl.classList.remove("drag-over-above", "drag-over-below");
+    dragState.targetEl = null;
+  }
+}
+
+function cancelLibDrag() {
+  clearDragIndicator();
+  if (dragState?.el) dragState.el.classList.remove("dragging");
+  dragState = null;
+}
+
+document.addEventListener("click", (e) => {
+  if (!suppressDragClick) return;
+  suppressDragClick = false;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
+window.addEventListener("pointermove", (e) => {
+  const d = dragState;
+  if (!d || d.pointerId !== e.pointerId) return;
+  if (!d.started) {
+    if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 6) return;
+    d.started = true;
+    closeLibMenu();
+    d.el.classList.add("dragging");
+    window.getSelection?.()?.removeAllRanges?.();
+  }
+  e.preventDefault();
+  const container = $("library-groups");
+  if (!container) return;
+  const peers = [...container.querySelectorAll(".lib-draggable")].filter((node) => {
+    const meta = dragMeta.get(node);
+    return meta && meta.kind === d.kind && meta.groupKey === d.groupKey;
+  });
+  if (peers.length < 2) return;
+  const listRect = container.getBoundingClientRect();
+  if (e.clientX < listRect.left - 48 || e.clientX > listRect.right + 48) {
+    clearDragIndicator();
+    d.targetIndex = d.index;
+    d.after = false;
+    return;
+  }
+  let bestPeer = null;
+  let bestDist = Infinity;
+  for (const peer of peers) {
+    const scope = (d.kind === "library" || d.kind === "path") ? (peer.closest(".lib-group") || peer) : peer;
+    const rect = scope.getBoundingClientRect();
+    const dist = e.clientY < rect.top ? rect.top - e.clientY : e.clientY > rect.bottom ? e.clientY - rect.bottom : 0;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestPeer = peer;
+      if (dist === 0) break;
     }
-  });
-  el.addEventListener("dragover", (e) => {
-    if (!dragState || dragState.kind !== kind || dragState.groupKey !== groupKey) return;
+  }
+  if (!bestPeer) return;
+  const targetMeta = dragMeta.get(bestPeer);
+  const headRect = bestPeer.getBoundingClientRect();
+  const mid = headRect.top + headRect.height / 2;
+  const after = targetMeta.index > d.index ? e.clientY >= mid : e.clientY > mid;
+  if (d.targetEl && d.targetEl !== bestPeer) clearDragIndicator();
+  d.targetEl = bestPeer;
+  d.targetIndex = targetMeta.index;
+  d.after = after;
+  bestPeer.classList.toggle("drag-over-above", !after);
+  bestPeer.classList.toggle("drag-over-below", after);
+}, { capture: true });
+
+window.addEventListener("pointerup", (e) => {
+  const d = dragState;
+  if (!d || d.pointerId !== e.pointerId) return;
+  const { started, index: from, targetEl, targetIndex, after, onDrop } = d;
+  cancelLibDrag();
+  if (!started) return;
+  suppressDragClick = true;
+  setTimeout(() => { suppressDragClick = false; }, 0);
+  if (!targetEl) return;
+  const slot = after ? targetIndex + 1 : targetIndex;
+  const to = slot > from ? slot - 1 : slot;
+  if (to !== from) onDrop(from, to);
+}, { capture: true });
+
+window.addEventListener("pointercancel", (e) => {
+  if (dragState && dragState.pointerId === e.pointerId) cancelLibDrag();
+}, { capture: true });
+window.addEventListener("blur", cancelLibDrag);
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && dragState) {
+    cancelLibDrag();
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-    const rect = el.getBoundingClientRect();
-    const after = e.clientY > rect.top + rect.height / 2;
-    el.classList.toggle("drag-over-above", !after);
-    el.classList.toggle("drag-over-below", after);
-  });
-  el.addEventListener("dragleave", () => {
-    el.classList.remove("drag-over-above", "drag-over-below");
-  });
-  el.addEventListener("drop", (e) => {
-    el.classList.remove("drag-over-above", "drag-over-below");
-    if (!dragState || dragState.kind !== kind || dragState.groupKey !== groupKey) return;
-    e.preventDefault();
-    const from = dragState.index;
-    const to = index;
-    dragState = null;
-    if (from !== to) onDrop(from, to);
-  });
-  el.addEventListener("dragend", () => {
-    dragState = null;
-    el.classList.remove("dragging", "drag-over-above", "drag-over-below");
+    e.stopPropagation();
+  }
+}, { capture: true });
+
+/** Attach pointer-based reordering to an item (L2 header, L3 PATH header, or file row), compatible with Tauri WebView2. */
+function wireDrag(el, { kind, groupKey, index, mountId, onDrop }) {
+  el.classList.add("lib-draggable");
+  dragMeta.set(el, { kind, groupKey, index, mountId, onDrop });
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || dragState || activeLibMenu || modal()) return;
+    if (e.target.closest(".lib-act, .format-chip, input, select, textarea, a")) return;
+    const btn = e.target.closest("button");
+    if (btn && !btn.classList.contains("lib-toggle") && !btn.classList.contains("pool-open")) return;
+    dragState = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      started: false,
+      el,
+      kind,
+      groupKey,
+      index,
+      mountId,
+      onDrop,
+      targetEl: null,
+      targetIndex: index,
+      after: false,
+    };
   });
 }
 
@@ -1103,9 +1191,82 @@ function showIncludesAfter(row, mount = null) {
   row.after(...includes.map(includeRow));
 }
 
+/** Exclude an individual Format 3 file from L1 Session (dissolved or `kind: "session"`), protecting unsaved edits. */
+async function excludeSessionMountFile(logicalPath) {
+  if (changing || isLoading() || solving() || modal()) return false;
+  const session = mountStore.getSession();
+  if (!Object.hasOwn(session.manifest?.files || {}, logicalPath)) return false;
+  const shown = currentSource();
+  const active = entrySource(shown);
+  const viewing = shown?.view && active?.mountId === SESSION_MOUNT_ID
+    ? logicalPathFromWorkspace(session, sourcePath(active, { path: shown.view }))
+    : null;
+  const isCurrentSessionFile = active?.mountId === SESSION_MOUNT_ID
+    && (active.logicalPath === logicalPath || viewing === logicalPath);
+
+  const doRemove = async () => {
+    if (!Object.hasOwn(mountStore.getSession().manifest?.files || {}, logicalPath)) return false;
+    $("library-groups")?.setAttribute("aria-busy", "true");
+    try {
+      await mountStore.removeLogicalFile(SESSION_MOUNT_ID, logicalPath, {
+        parseManifest: parseManifestViaRust,
+        mergeManifests: mergeManifestsViaRust,
+        origin: shell.panel ? "panel" : "local",
+      });
+      sessionVisualOrder = sessionVisualOrder.filter((k) => k !== `session:${logicalPath}`);
+      if (inspected?.mountId === SESSION_MOUNT_ID && inspected?.logicalPath === logicalPath) {
+        inspected = null;
+      }
+      return true;
+    } finally {
+      $("library-groups")?.setAttribute("aria-busy", "false");
+    }
+  };
+
+  changing = true;
+  try {
+    if (isCurrentSessionFile) {
+      const closed = await closeDocument({ beforeClose: doRemove });
+      if (closed) render();
+      return Boolean(closed);
+    }
+    const removed = await doRemove();
+    if (!removed) return false;
+    render();
+    if (currentSource()) {
+      const rootSrc = entrySource(currentSource());
+      if (rootSrc?.mountId) {
+        await rebuildActiveMount({ keepDirty: true });
+      } else {
+        await applyPlainSessionOverrides(currentSource());
+        await openSource(currentSource(), true, changes(true), false, null, null, false, { oneLine: true, keepDirty: true });
+      }
+    }
+    return true;
+  } catch (e) {
+    render();
+    await inform({ title: m("Library"), paragraphs: [e instanceof Error ? e.message : String(e)] });
+    return false;
+  } finally {
+    changing = false;
+  }
+}
+
+/** Report a failed mounted-file open to the user unless they explicitly chose to stay offline. */
+function reportMountOpenError(error, logicalPath, entry) {
+  if (error?.stayedOffline === true) return;
+  const targetUrl = error?.url || (entry?.anchored_source?.kind === "remote" ? entry.anchored_source.url : "");
+  const isNet = Boolean(error instanceof NetworkFetchError || targetUrl || error?.kind);
+  return inform({
+    title: isNet ? m("Remote Resource Error") : m("Library"),
+    paragraphs: formatNetworkFailureParagraphs(error, { label: logicalPath, url: targetUrl }),
+  });
+}
+
 /** Format 3 mounted file row (used in L2 Libraries and dissolved/session Format 3 files in L1 Session). */
-function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReorder, onMove } = {}) {
+function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReorder } = {}) {
   const entry = mount.manifest.files[logicalPath];
+  const isSessionMount = mount.mountId === SESSION_MOUNT_ID;
   const wsPath = workspacePathOf(mount, logicalPath);
   const rootSrc = currentSource()?.entrySource ?? currentSource();
   const active = rootSrc?.mountId === mount.mountId && rootSrc?.logicalPath === logicalPath;
@@ -1117,18 +1278,20 @@ function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReo
   row.dataset.path = wsPath;
   row.dataset.mount = mount.mountId;
   row.dataset.logicalPath = logicalPath;
-  row.tabIndex = 0;
   row.classList.toggle("current", active);
   if (active) row.setAttribute("aria-current", "true");
 
-  const label = entry?.label ? `${entry.label} (${logicalPath})` : logicalPath;
+  const label = !isSessionMount && entry?.label ? `${entry.label} (${logicalPath})` : logicalPath;
+  const tooltip = isSessionMount && entry?.label
+    ? `${entry.label}\n${logicalPath}\n${physicalDisplayOf(entry)}`
+    : `${logicalPath}\n${physicalDisplayOf(entry)}`;
   const open = button(label, (e) => {
     const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(mount.mountId));
     inspected = {
       kind: "mount-file",
       mountId: mount.mountId,
       title: entry?.label || pathBasename(logicalPath),
-      scope: mount.mountId === SESSION_MOUNT_ID ? m("Session") : mountDisplayName(mount, locale()),
+      scope: isSessionMount ? m("Session") : mountDisplayName(mount, locale()),
       trust: entry?.trust || mount.manifest.trust || "local-user",
       logicalPath,
       physicalPath: physicalDisplayOf(entry),
@@ -1137,15 +1300,15 @@ function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReo
     renderDetailsCard();
     void openMountEntry(mount.mountId, logicalPath, {
       navigateLocation: false,
-      promptDisplay: mount.mountId !== SESSION_MOUNT_ID,
+      promptDisplay: !isSessionMount,
       options: { newWindow: e.shiftKey },
-    });
-  }, `${logicalPath}\n${physicalDisplayOf(entry)}`);
+    }).catch((error) => reportMountOpenError(error, logicalPath, entry));
+  }, tooltip);
   open.className = "pool-open";
   setAttr(open, "aria-label", m`Open ${logicalPath}`);
   append(row, open);
 
-  if (isEntry) {
+  if (!isSessionMount && isEntry) {
     const tag = span("lib-pill lib-pill-entry", m("entry"));
     setAttr(tag, "title", m("Manifest entry point"));
     append(row, tag);
@@ -1164,20 +1327,17 @@ function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReo
     mountId: mount.mountId,
     trust: entry?.trust ?? mount.manifest?.trust ?? "local-user",
   }));
+  if (isSessionMount) {
+    append(row, button(m("Exclude"), () => { void excludeSessionMountFile(logicalPath); }, m`Exclude ${logicalPath}`));
+  }
 
   if (total > 1 && onReorder) {
     wireDrag(row, {
       kind: "file",
-      groupKey: groupKey || (mount.mountId === SESSION_MOUNT_ID ? "session-files" : `mount-files:${mount.mountId}`),
+      groupKey: groupKey || (isSessionMount ? "session-files" : `mount-files:${mount.mountId}`),
       index,
       mountId: mount.mountId,
       onDrop: onReorder,
-    });
-    row.addEventListener("keydown", (e) => {
-      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-        e.preventDefault();
-        onMove?.(e.key === "ArrowUp" ? -1 : 1);
-      }
     });
   }
   return row;
@@ -1224,7 +1384,6 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
 
   const head = document.createElement("div");
   head.className = "lib-group-head lib-mounted-head";
-  head.tabIndex = 0;
 
   const body = document.createElement("div");
   body.className = "lib-mounted-body";
@@ -1267,7 +1426,12 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
         action: "switch-entry",
         run: async () => {
           const picked = await chooseMountEntry(mount, true);
-          if (picked) await openMountEntry(mount.mountId, picked, { navigateLocation: true, promptDisplay: true });
+          if (!picked) return;
+          try {
+            await openMountEntry(mount.mountId, picked, { navigateLocation: true, promptDisplay: true });
+          } catch (error) {
+            await reportMountOpenError(error, picked, mount.manifest?.files?.[picked]);
+          }
         },
       }] : []),
       {
@@ -1286,6 +1450,21 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
         action: "edit-manifest-json",
         run: () => void openManifestEditorDialog(mount.mountId, { onUpdated: () => render() }),
       },
+      ...(totalLibs > 1 ? [
+        "-",
+        {
+          label: m("Move Up"),
+          action: "move-library-up",
+          disabled: libIndex === 0,
+          run: () => mountStore.moveLibrary(mount.mountId, -1),
+        },
+        {
+          label: m("Move Down"),
+          action: "move-library-down",
+          disabled: libIndex === totalLibs - 1,
+          run: () => mountStore.moveLibrary(mount.mountId, 1),
+        },
+      ] : []),
       "-",
       { label: m("Reset Order: By Name"), action: "order-name", run: () => mountStore.resetFileOrder(mount.mountId, "name") },
       { label: m("Reset Order: By Path"), action: "order-path", run: () => mountStore.resetFileOrder(mount.mountId, "path") },
@@ -1324,7 +1503,7 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
     renderDetailsCard();
   });
 
-  // Drag-and-drop & keyboard reorder between L2 library headers (visual only, preserves isolation).
+  // Pointer drag-and-drop reorder between L2 library headers (visual only, preserves isolation).
   if (totalLibs > 1) {
     wireDrag(head, {
       kind: "library",
@@ -1332,12 +1511,6 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
       index: libIndex,
       mountId: mount.mountId,
       onDrop: (from, to) => mountStore.reorderLibraries(from, to),
-    });
-    head.addEventListener("keydown", (e) => {
-      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-        e.preventDefault();
-        mountStore.moveLibrary(mount.mountId, e.key === "ArrowUp" ? -1 : 1);
-      }
     });
   }
 
@@ -1401,7 +1574,6 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
   orderedFiles.forEach((lp, idx) => {
     const row = mountFileRow(mount, lp, idx, orderedFiles.length, {
       onReorder: (from, to) => mountStore.reorderFiles(mount.mountId, from, to),
-      onMove: (delta) => mountStore.moveFile(mount.mountId, lp, delta),
     });
     append(list, row);
     if (row.classList.contains("current")) showIncludesAfter(row, mount);
@@ -1449,14 +1621,7 @@ function fileRow(item, kind, { drag = null } = {}) {
     append(row, span("pool-badge", kind === "temporary" ? m("temporary · not searched") : m("read only")));
   } else if (kind === "files") fileActions(row, item);
   if (drag) {
-    row.tabIndex = 0;
     wireDrag(row, drag);
-    row.addEventListener("keydown", (e) => {
-      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-        e.preventDefault();
-        drag.onMove?.(e.key === "ArrowUp" ? -1 : 1);
-      }
-    });
   }
   return row;
 }
@@ -1508,20 +1673,11 @@ function group(key, title, files, kind, pathInfo) {
   if (pathInfo) {
     const { index, all } = pathInfo;
     if (all.length > 1) {
-      head.tabIndex = 0;
       wireDrag(head, {
         kind: "path",
         groupKey: "global-paths",
         index,
         onDrop: (from, to) => void reorderPathDirs(from, to),
-      });
-      head.addEventListener("keydown", (e) => {
-        if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-          e.preventDefault();
-          const delta = e.key === "ArrowUp" ? -1 : 1;
-          const nextIdx = index + delta;
-          if (nextIdx >= 0 && nextIdx < all.length) void reorderPathDirs(index, nextIdx);
-        }
       });
     }
     for (const [label, tooltip, delta] of [["↑", m("Move up in PATH"), -1], ["↓", m("Move down in PATH"), 1], ["×", m("Remove from PATH"), 0]]) {
@@ -1554,7 +1710,6 @@ function group(key, title, files, kind, pathInfo) {
       row = mountFileRow(mountStore.getSession(), entry._sessionMountLp, idx, files.length, {
         groupKey: "session-files",
         onReorder: (from, to) => reorderSessionFiles(sessionKeys, from, to),
-        onMove: (delta) => reorderSessionFiles(sessionKeys, idx, idx + delta),
       });
     } else {
       const drag = kind === "files" && files.length > 1
@@ -1563,7 +1718,6 @@ function group(key, title, files, kind, pathInfo) {
             groupKey: "session-files",
             index: idx,
             onDrop: (from, to) => reorderSessionFiles(sessionKeys, from, to),
-            onMove: (delta) => reorderSessionFiles(sessionKeys, idx, idx + delta),
           }
         : null;
       row = fileRow(item, kind, { drag });

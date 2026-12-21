@@ -379,20 +379,121 @@ function packageRuleToJson(rule) {
   return rule;
 }
 
+/** Convert one Rust `SubcktTarget` to clean Format 3 JSON form. */
+function subcktTargetToJson(t) {
+  if (!t.definition && !t.symbol && !t.label) return t.to;
+  const obj = { to: t.to };
+  if (t.definition) obj.definition = t.definition;
+  if (t.symbol) obj.symbol = t.symbol;
+  if (t.label) obj.label = t.label;
+  return obj;
+}
+
 /** Convert an internal Rust `SubcktRule` back to clean Format 3 JSON form. */
 function subcktRuleToJson(rule) {
   if (!rule) return undefined;
-  const targetToJson = (t) => {
-    if (!t.definition && !t.symbol && !t.label) return t.to;
-    const obj = { to: t.to };
-    if (t.definition) obj.definition = t.definition;
-    if (t.symbol) obj.symbol = t.symbol;
-    if (t.label) obj.label = t.label;
-    return obj;
-  };
-  if (rule.kind === "single") return targetToJson(rule);
-  if (rule.kind === "multi") return (rule.candidates || []).map(targetToJson);
+  if (rule.kind === "single") return subcktTargetToJson(rule);
+  if (rule.kind === "multi") return (rule.candidates || []).map(subcktTargetToJson);
   return rule;
+}
+
+/**
+ * Build a minimal Format 3 JSON redirect-table patch that removes every reference matching `removed(path)`
+ * (including `sections`, `versions`, `subckt` candidates, and `symbol` references), or returns null if unchanged.
+ */
+function pruneRedirectTablePatch(table, removed) {
+  if (!table || typeof table !== "object") return null;
+  const out = {};
+
+  if (table.include) {
+    const incPatch = {};
+    for (const [key, rule] of Object.entries(table.include)) {
+      if (!rule) continue;
+      if (rule.kind === "direct") {
+        if (removed(rule.to)) incPatch[key] = null;
+      } else if (rule.kind === "sections" && rule.sections) {
+        const entries = Object.entries(rule.sections);
+        const secPatch = {};
+        let removedCount = 0;
+        for (const [sec, target] of entries) {
+          if (target && removed(target.to)) {
+            secPatch[sec] = null;
+            removedCount += 1;
+          }
+        }
+        if (removedCount > 0) {
+          incPatch[key] = removedCount === entries.length ? null : { sections: secPatch };
+        }
+      }
+    }
+    if (Object.keys(incPatch).length) out.include = incPatch;
+  }
+
+  if (table.package) {
+    const pkgPatch = {};
+    for (const [name, rule] of Object.entries(table.package)) {
+      if (!rule) continue;
+      if (rule.kind === "direct") {
+        if (removed(rule.to)) pkgPatch[name] = null;
+      } else if (rule.kind === "versions" && rule.versions) {
+        const entries = Object.entries(rule.versions);
+        const verPatch = {};
+        let removedCount = 0;
+        for (const [ver, to] of entries) {
+          if (removed(to)) {
+            verPatch[ver] = null;
+            removedCount += 1;
+          }
+        }
+        if (removedCount > 0) {
+          pkgPatch[name] = removedCount === entries.length ? null : { versions: verPatch };
+        }
+      }
+    }
+    if (Object.keys(pkgPatch).length) out.package = pkgPatch;
+  }
+
+  if (table.subckt) {
+    const subPatch = {};
+    for (const [master, rule] of Object.entries(table.subckt)) {
+      if (!rule) continue;
+      if (rule.kind === "single") {
+        if (removed(rule.to)) {
+          subPatch[master] = null;
+        } else if (rule.symbol && removed(rule.symbol)) {
+          const next = { ...rule };
+          delete next.symbol;
+          subPatch[master] = subcktTargetToJson(next);
+        }
+      } else if (rule.kind === "multi") {
+        const list = rule.candidates || [];
+        let changed = false;
+        const kept = [];
+        for (const c of list) {
+          if (removed(c.to)) {
+            changed = true;
+            continue;
+          }
+          if (c.symbol && removed(c.symbol)) {
+            changed = true;
+            const next = { ...c };
+            delete next.symbol;
+            kept.push(next);
+          } else {
+            kept.push(c);
+          }
+        }
+        if (changed) {
+          if (kept.length === 0) subPatch[master] = null;
+          else if (kept.length === 1) subPatch[master] = subcktTargetToJson(kept[0]);
+          else subPatch[master] = kept.map(subcktTargetToJson);
+        }
+      }
+    }
+    if (Object.keys(subPatch).length) out.subckt = subPatch;
+  }
+
+  return Object.keys(out).length ? out : null;
 }
 
 /** Convert a Rust `RedirectTable` back to clean Format 3 JSON form, or undefined when empty. */
@@ -1700,35 +1801,75 @@ export function createMountStore() {
     notify();
   }
 
-  async function removeLogicalFile(mountId, lp, { parseManifest, mergeManifests }) {
+  async function removeLogicalFile(mountId, lp, { parseManifest, mergeManifests, origin = "local" }) {
     const mount = getMount(mountId);
     if (!mount || !Object.hasOwn(mount.manifest.files, lp)) throw new Error("Unknown library file.");
     const remaining = (paths) => paths.filter((path) => path !== lp);
     const { entries, order, config, pool } = mount.manifest;
-    const removed = path => path === lp || (mount === session && path === `/session/${lp}`);
+    const removed = (path) => path === lp || (mount === session && path === `/session/${lp}`);
     function pruneTargets() {
       for (const [owner, table] of overrides.get(mountId) ?? []) {
-        for (const rules of [table.include, table.package, table.subckt]) {
-          for (const [key, rule] of Object.entries(rules)) {
-            if (rule.kind === "multi") {
-              rule.candidates = rule.candidates.filter(c => !removed(c.to));
-              if (!rule.candidates.length) delete rules[key];
-              else if (rule.candidates.length === 1) rules[key] = { kind: "single", ...rule.candidates[0] };
-            } else if (removed(rule.to)) delete rules[key];
+        for (const [key, rule] of Object.entries(table.include || {})) {
+          if (rule.kind === "sections" && rule.sections) {
+            for (const [sec, target] of Object.entries(rule.sections)) {
+              if (target && removed(target.to)) delete rule.sections[sec];
+            }
+            if (!Object.keys(rule.sections).length) delete table.include[key];
+          } else if (removed(rule.to)) {
+            delete table.include[key];
+          }
+        }
+        for (const [key, rule] of Object.entries(table.package || {})) {
+          if (rule.kind === "versions" && rule.versions) {
+            for (const [ver, to] of Object.entries(rule.versions)) {
+              if (removed(to)) delete rule.versions[ver];
+            }
+            if (!Object.keys(rule.versions).length) delete table.package[key];
+          } else if (removed(rule.to)) {
+            delete table.package[key];
+          }
+        }
+        for (const [key, rule] of Object.entries(table.subckt || {})) {
+          if (rule.kind === "multi") {
+            rule.candidates = (rule.candidates || [])
+              .filter((c) => !removed(c.to))
+              .map((c) => {
+                if (!c.symbol || !removed(c.symbol)) return c;
+                const next = { ...c };
+                delete next.symbol;
+                return next;
+              });
+            if (!rule.candidates.length) delete table.subckt[key];
+            else if (rule.candidates.length === 1) table.subckt[key] = { kind: "single", ...rule.candidates[0] };
+          } else if (removed(rule.to)) {
+            delete table.subckt[key];
+          } else if (rule.symbol && removed(rule.symbol)) {
+            delete rule.symbol;
           }
         }
         pruneEmptyOverride(mountId, owner);
       }
     }
     if (mount === session) {
-      const patch = { format: 3, files: { [lp]: null }, entries: remaining(entries || []) };
+      const patchFiles = { [lp]: null };
+      for (const [otherLp, otherEntry] of Object.entries(mount.manifest.files || {})) {
+        if (otherLp === lp || !otherEntry) continue;
+        const entryPatch = {};
+        if (otherEntry.symbol && removed(otherEntry.symbol)) entryPatch.symbol = null;
+        const redirPatch = pruneRedirectTablePatch(otherEntry.redirects, removed);
+        if (redirPatch) entryPatch.redirects = redirPatch;
+        if (Object.keys(entryPatch).length) patchFiles[otherLp] = entryPatch;
+      }
+      const patch = { format: 3, files: patchFiles, entries: remaining(entries || []) };
+      const topRedirPatch = pruneRedirectTablePatch(mount.manifest.redirects, removed);
+      if (topRedirPatch) patch.redirects = topRedirPatch;
       if (order) patch.order = remaining(order);
       if (config?.file === lp) patch.config = { file: null };
       // Nonempty pool patches prepend, so clear and restore in one validated merge.
       const restorePool = pool?.includes(lp) ? remaining(pool) : null;
       if (restorePool) patch.pool = [];
       await mergeSessionLayer({
-        input: patch, origin: "panel", restorePool, mergeManifests,
+        input: patch, origin, restorePool, mergeManifests,
         beforeNotify() {
           pruneTargets();
           if (session.activeEntry === lp) session.activeEntry = session.fileOrder[0] ?? null;

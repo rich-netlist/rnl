@@ -13,7 +13,7 @@ import { getOrFetchCachedContent, invalidateCachedContent } from "./file-reading
 import { effectiveRulesVersion } from "./file-results.js";
 import { showLevel, showManifestBar } from "./manifest-bar.js";
 import { navigate } from "./navigation.js";
-import { networkFetch } from "./network.js";
+import { NetworkFetchError, formatNetworkFailureParagraphs, networkFetch } from "./network.js";
 import { currentSource, openSource } from "./open.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
@@ -662,6 +662,31 @@ export async function createMountSource(mountId, logicalPath, {
   const discoverDeps = isNativeDesktop || (discoverUnlisted && allowLocal);
   const loadedTexts = {};
   const unlistedPhysicalPaths = new Map();
+  const networkFailures = [];
+  const seenFailureKeys = new Set();
+  const recordNetworkFailure = (depLp, error) => {
+    if (!error || error.stayedOffline === true) return;
+    const depEntry = mount.manifest?.files?.[depLp];
+    const isRemoteDep = Boolean(
+      error instanceof NetworkFetchError
+      || error.url
+      || depEntry?.anchored_source?.kind === "remote",
+    );
+    if (!isRemoteDep) return;
+    // Skip silent background `network-denied` when access is off without a foreground consent prompt.
+    if (error.kind === "network-denied" && error.origin) return;
+    const url = String(error.url || depEntry?.anchored_source?.url || "").trim();
+    const key = url || `${depLp}:${error.kind || ""}`;
+    if (seenFailureKeys.has(key)) return;
+    seenFailureKeys.add(key);
+    networkFailures.push({
+      logicalPath: depLp,
+      url,
+      kind: typeof error.kind === "string" && error.kind ? error.kind : "fetch-failed",
+      status: typeof error.status === "number" && Number.isFinite(error.status) ? error.status : null,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  };
   const visited = new Set();
   const queue = [...preloadSet].map((lp) => ({ lp, physicalPath: null }));
 
@@ -697,6 +722,7 @@ export async function createMountSource(mountId, logicalPath, {
       if (lp === norm || error?.kind === "integrity-mismatch" || error?.kind === "trust-denied") {
         throw error;
       }
+      recordNetworkFailure(lp, error);
     }
   }
 
@@ -758,6 +784,14 @@ export async function createMountSource(mountId, logicalPath, {
         }
       } catch (err) {
         if (err?.kind === "trust-denied") return null;
+        if (
+          lp !== norm
+          && err?.kind !== "integrity-mismatch"
+          && (err instanceof NetworkFetchError || err?.url || mount.manifest?.files?.[lp]?.anchored_source?.kind === "remote")
+        ) {
+          recordNetworkFailure(lp, err);
+          return null;
+        }
         throw err;
       }
     }
@@ -782,6 +816,7 @@ export async function createMountSource(mountId, logicalPath, {
     ...(readonly ? { readonly: true } : {}),
     ...(diskPath ? { diskPath } : {}),
     buildContext,
+    networkFailures,
     manifestFormats: compiled.formats,
     rulesVersion: compiled.rulesVersion,
     physicalPathOf: (docFilePath) => resolveMountPhysicalPath(mount, wsPath, docFilePath, trust, unlistedPhysicalPaths),
@@ -991,6 +1026,7 @@ export async function openMountEntry(mountId, logicalPath, {
   confirmed = false,
   navigateLocation = false,
   promptDisplay = true,
+  reportNetworkErrors = true,
   configOverride = null,
   options = {},
 } = {}) {
@@ -1002,6 +1038,24 @@ export async function openMountEntry(mountId, logicalPath, {
   if (ok) {
     mount.activeEntry = norm;
     await applyMountConfig(mount, { navigateLocation, promptDisplay });
+    if (
+      reportNetworkErrors !== false
+      && !options?.silentError
+      && !shell.embed
+      && !shell.panel
+      && source.networkFailures?.length > 0
+    ) {
+      await inform({
+        title: m("Remote Resource Error"),
+        paragraphs: [
+          m("Some remote dependencies could not be loaded:"),
+          ...source.networkFailures.flatMap((failure) => formatNetworkFailureParagraphs(failure, {
+            label: failure.logicalPath,
+            url: failure.url,
+          })),
+        ],
+      });
+    }
   }
   return Boolean(ok);
 }

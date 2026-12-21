@@ -832,3 +832,112 @@ test("pool order swap refreshes outline while keeping content cache, PATH packag
   expect(report.lazyUiReads).toBe(0);
   expect(report.directDetect).toBeNull();
 });
+
+test("dark UI theme renders Network Access origin code box with high contrast and surfaces remote fetch errors after consent", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", { platform: "desktop", network: "ipc" });
+  const dialog = page.locator("dialog.dialog");
+
+  // 1. Dark UI theme: `.network-origin code` must use dark `--tab` surface (#2b2b30) with light `--fg` text (#e8e8ea).
+  await page.evaluate(() => window.viewer.command("theme-dark"));
+  await page.evaluate(() => window.fakeShell.menu("check-updates"));
+  await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+  const originCode = dialog.locator(".network-origin code");
+  await expect(originCode).toHaveCSS("background-color", "rgb(43, 43, 48)");
+  await expect(originCode).toHaveCSS("color", "rgb(232, 232, 234)");
+  await dialog.getByRole("button", { name: "Stay offline" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // 2. Mount a Format 3 library with a local inline entry (`top.sp`) and an unreachable remote dependency (`remote_bias.inc`).
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { mountStore } = await import("./library-mounts.js");
+    let granted = false;
+    shell.networkGrant = async () => { granted = true; return { ok: true, scope: "session" }; };
+    shell.networkFetch = async (req) => {
+      if (!granted) {
+        return {
+          ok: false,
+          kind: "network-denied",
+          origin: new URL(req.url).origin,
+          message: "Network access is turned off.",
+        };
+      }
+      return {
+        ok: false,
+        kind: "fetch-failed",
+        status: 502,
+        message: "remote server returned HTTP 502",
+      };
+    };
+    const manifest = {
+      format: 3,
+      kind: "library",
+      id: "remote-fail-kit",
+      name: "Remote Fail Kit",
+      entries: ["top.sp"],
+      pool: ["remote_bias.inc"],
+      files: {
+        "top.sp": {
+          source: { kind: "text", text: '* Top\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n' },
+          anchored_source: { kind: "inline" },
+          trust: "local-user",
+          paths: [],
+          redirects: { include: {}, package: {}, subckt: {} },
+        },
+        "remote_bias.inc": {
+          source: { kind: "src", value: "https://fail.example.test/remote_bias.inc" },
+          anchored_source: { kind: "remote", url: "https://fail.example.test/remote_bias.inc" },
+          trust: "local-user",
+          paths: [],
+          redirects: { include: {}, package: {}, subckt: {} },
+        },
+      },
+      meta: {},
+      leaves: [],
+      paths: [],
+      redirects: { include: {}, package: {}, subckt: {} },
+      order: ["top.sp", "remote_bias.inc"],
+      config: { display: {}, display_ignored: [] },
+      trust: "local-user",
+      compat: { mode: "native-format3" },
+    };
+    mountStore.mountLibrary({ manifest, origin: "local", base: "/remote-fail" });
+  });
+
+  await page.locator("#tab-files").click();
+  const remoteRow = page.locator('.lib-mounted .lib-mount-file[data-logical-path="remote_bias.inc"] .pool-open');
+  const topRow = page.locator('.lib-mounted .lib-mount-file[data-logical-path="top.sp"] .pool-open');
+  await expect(remoteRow).toBeVisible();
+
+  // 2a. Clicking remote file while offline and choosing "Stay offline" shows NO follow-up error modal.
+  await remoteRow.click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+  await dialog.getByRole("button", { name: "Stay offline" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.waitForTimeout(100);
+  await expect(dialog).toHaveCount(0);
+
+  // 2b. Clicking remote file and allowing for this session surfaces URL, HTTP status/kind, and underlying reason.
+  await remoteRow.click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+  await dialog.getByRole("button", { name: "Allow for this session" }).click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Remote Resource Error");
+  await expect(dialog).toContainText("remote_bias.inc");
+  await expect(dialog).toContainText("https://fail.example.test/remote_bias.inc");
+  await expect(dialog).toContainText("HTTP 502 (fetch-failed)");
+  await expect(dialog).toContainText("remote server returned HTTP 502");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // 2c. Clicking primary entry (`top.sp`) opens the entry AND reports its failed remote dependency (`remote_bias.inc`).
+  await page.evaluate(() => { window.fakeShell.next = "04-hierarchy"; });
+  await topRow.click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Remote Resource Error");
+  await expect(dialog).toContainText("Some remote dependencies could not be loaded:");
+  await expect(dialog).toContainText("remote_bias.inc");
+  await expect(dialog).toContainText("https://fail.example.test/remote_bias.inc");
+  await expect(dialog).toContainText("HTTP 502 (fetch-failed)");
+  await expect(dialog).toContainText("remote server returned HTTP 502");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+});

@@ -1066,3 +1066,146 @@ test("Session overrides support Windows drive-letter loose targets without /sess
     /Cross-trust reference blocked/,
   );
 });
+
+test("removeLogicalFile on Session prunes top-level and per-file redirects, sections, versions, and symbol refs via Rust", async () => {
+  const store = createMountStore();
+  const parsedLib = rustParse({
+    input: JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "amp-kit",
+      entries: ["top.sp"],
+      redirects: {
+        include: {
+          "models.inc": "models.lib",
+          "corners.lib": {
+            sections: {
+              tt: { to: "models_tt.lib", section: "tt" },
+              ff: { to: "models_ff.lib", section: "ff" },
+            },
+          },
+        },
+        package: {
+          amp_sym: "packages/amp_sym.rnl",
+          pdk: { versions: { "1.0": "packages/pdk1.rnl", "2.0": "packages/pdk2.rnl" } },
+        },
+        subckt: {
+          amp: [
+            { to: "cells/amp_v1.sp", definition: "amp", symbol: "packages/amp_sym.rnl", label: "v1" },
+            { to: "cells/amp_v2.sp", definition: "amp", symbol: "packages/amp_sym.rnl", label: "v2" },
+          ],
+          buf: { to: "cells/buf.sp", symbol: "packages/amp_sym.rnl" },
+        },
+      },
+      files: {
+        "top.sp": {
+          label: "Top Testbench",
+          text: '* top\n.include "models.inc"\nX1 a b amp\n.end\n',
+          redirects: {
+            include: { "local.inc": "models.lib" },
+            subckt: { local_amp: { to: "cells/amp_v1.sp", symbol: "packages/amp_sym.rnl" } },
+          },
+        },
+        "models.lib": { text: "* models\n" },
+        "models_tt.lib": { text: ".lib tt\n.endl tt\n" },
+        "models_ff.lib": { text: ".lib ff\n.endl ff\n" },
+        "cells/amp_v1.sp": { text: ".subckt amp a b\nR1 a b 1k\n.ends\n", symbol: "packages/amp_sym.rnl" },
+        "cells/amp_v2.sp": { text: ".subckt amp a b\nR1 a b 2k\n.ends\n", symbol: "packages/amp_sym.rnl" },
+        "cells/buf.sp": { text: ".subckt buf a b\nR1 a b 3k\n.ends\n" },
+        "packages/amp_sym.rnl": { text: '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="amp_sym", version="0.1"); }\n' },
+        "packages/pdk1.rnl": { text: '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="pdk", version="1.0"); }\n' },
+        "packages/pdk2.rnl": { text: '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="pdk", version="2.0"); }\n' },
+      },
+    }),
+    origin: "local",
+    base: "/amp-kit",
+  });
+  const mounted = store.mountLibrary({ manifest: parsedLib, origin: "local", base: "/amp-kit" });
+  const dissolved = await executeDissolve(store, mounted.mountId, { mergeManifests: rustMerge });
+  assert.equal(dissolved.ok, true, dissolved.message);
+
+  // Also add a top-level Session redirect layer to exercise top-level `session.manifest.redirects` cleanup too.
+  await store.mergeSessionLayer({
+    input: JSON.stringify({
+      format: 3,
+      kind: "session",
+      redirects: {
+        include: {
+          "top_models.inc": "models.lib",
+          "top_corners.lib": {
+            sections: {
+              tt: { to: "models_tt.lib", section: "tt" },
+              ff: { to: "models_ff.lib", section: "ff" },
+            },
+          },
+        },
+        package: {
+          top_amp_sym: "packages/amp_sym.rnl",
+          top_pdk: { versions: { "1.0": "packages/pdk1.rnl", "2.0": "packages/pdk2.rnl" } },
+        },
+        subckt: {
+          top_amp: [
+            { to: "cells/amp_v1.sp", definition: "amp", symbol: "packages/amp_sym.rnl" },
+            { to: "cells/amp_v2.sp", definition: "amp", symbol: "packages/amp_sym.rnl" },
+          ],
+          top_buf: { to: "cells/buf.sp", symbol: "packages/amp_sym.rnl" },
+        },
+      },
+      files: {},
+    }),
+    origin: "local",
+    base: "/amp-kit",
+    mergeManifests: rustMerge,
+  });
+
+  // 1. Remove symbol file: strips file `symbol`, strips `symbol` from single/multi subckt targets, drops direct package rules.
+  await store.removeLogicalFile(SESSION_MOUNT_ID, "packages/amp_sym.rnl", { mergeManifests: rustMerge });
+  let sess = store.getSession();
+  assert.equal(sess.layers.at(-1).origin, "local", "default removal patch origin should be local");
+  assert.equal(Object.hasOwn(sess.manifest.files, "packages/amp_sym.rnl"), false);
+  assert.equal(sess.manifest.files["cells/amp_v1.sp"].symbol ?? null, null);
+  assert.equal(sess.manifest.redirects.package?.top_amp_sym, undefined);
+  assert.equal(sess.manifest.redirects.subckt?.top_buf?.to, "cells/buf.sp");
+  assert.equal(sess.manifest.redirects.subckt?.top_buf?.symbol ?? null, null);
+  assert.equal(sess.manifest.redirects.subckt?.top_amp?.candidates?.length, 2);
+  assert.equal(sess.manifest.redirects.subckt?.top_amp?.candidates?.[0]?.symbol ?? null, null);
+  assert.equal(sess.manifest.files["top.sp"].redirects.package?.amp_sym, undefined);
+  assert.equal(sess.manifest.files["top.sp"].redirects.subckt?.local_amp?.to, "cells/amp_v1.sp");
+  assert.equal(sess.manifest.files["top.sp"].redirects.subckt?.local_amp?.symbol ?? null, null);
+
+  // 2. Remove models.lib: removes both top-level and per-file direct include rules.
+  await store.removeLogicalFile(SESSION_MOUNT_ID, "models.lib", { mergeManifests: rustMerge });
+  sess = store.getSession();
+  assert.equal(sess.manifest.redirects.include?.["top_models.inc"], undefined);
+  assert.equal(sess.manifest.files["top.sp"].redirects.include?.["models.inc"], undefined);
+  assert.equal(sess.manifest.files["top.sp"].redirects.include?.["local.inc"], undefined);
+
+  // 3. Remove partial include section and partial package version, then remaining section.
+  await store.removeLogicalFile(SESSION_MOUNT_ID, "models_tt.lib", { mergeManifests: rustMerge });
+  sess = store.getSession();
+  assert.deepEqual(Object.keys(sess.manifest.redirects.include["top_corners.lib"].sections), ["ff"]);
+  assert.deepEqual(Object.keys(sess.manifest.files["top.sp"].redirects.include["corners.lib"].sections), ["ff"]);
+  await store.removeLogicalFile(SESSION_MOUNT_ID, "models_ff.lib", { mergeManifests: rustMerge });
+  sess = store.getSession();
+  assert.equal(sess.manifest.redirects.include?.["top_corners.lib"], undefined);
+  assert.equal(sess.manifest.files["top.sp"].redirects.include?.["corners.lib"], undefined);
+
+  await store.removeLogicalFile(SESSION_MOUNT_ID, "packages/pdk1.rnl", { mergeManifests: rustMerge });
+  sess = store.getSession();
+  assert.deepEqual(Object.keys(sess.manifest.redirects.package.top_pdk.versions), ["2.0"]);
+  assert.deepEqual(Object.keys(sess.manifest.files["top.sp"].redirects.package.pdk.versions), ["2.0"]);
+
+  // 4. Remove multi subckt candidate (2 -> 1 -> 0) in both top-level and per-file redirects.
+  await store.removeLogicalFile(SESSION_MOUNT_ID, "cells/amp_v2.sp", { mergeManifests: rustMerge });
+  sess = store.getSession();
+  assert.equal(sess.manifest.redirects.subckt.top_amp.kind, "single");
+  assert.equal(sess.manifest.redirects.subckt.top_amp.to, "cells/amp_v1.sp");
+  assert.equal(sess.manifest.files["top.sp"].redirects.subckt.amp.kind, "single");
+  assert.equal(sess.manifest.files["top.sp"].redirects.subckt.amp.to, "cells/amp_v1.sp");
+
+  await store.removeLogicalFile(SESSION_MOUNT_ID, "cells/amp_v1.sp", { mergeManifests: rustMerge });
+  sess = store.getSession();
+  assert.equal(sess.manifest.redirects.subckt?.top_amp, undefined);
+  assert.equal(sess.manifest.files["top.sp"].redirects.subckt?.amp, undefined);
+  assert.equal(sess.manifest.files["top.sp"].redirects.subckt?.local_amp, undefined);
+});

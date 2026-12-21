@@ -165,22 +165,58 @@ test("Four-layer sidebar, visual drag/keyboard reorder, L2 Reset Order, details 
 
   await maybeShot(page, info, "sidebar-four-layers.png");
 
-  // Reorder L2 library headers via keyboard Alt+ArrowDown and reset via L2 Reset Order button (P2-3)
+  // Helper for real pointer drag-and-drop reordering (matches Tauri WebView2 / browser pointer path).
+  const pointerDrag = async (fromLoc, toLoc, { after = true } = {}) => {
+    const fromBox = await fromLoc.boundingBox();
+    const toBox = await toLoc.boundingBox();
+    await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2);
+    await page.mouse.down();
+    const targetY = after ? toBox.y + toBox.height * 0.75 : toBox.y + toBox.height * 0.25;
+    await page.mouse.move(toBox.x + toBox.width / 2, targetY, { steps: 8 });
+    await expect(toLoc).toHaveClass(after ? /\bdrag-over-below\b/ : /\bdrag-over-above\b/);
+    await page.mouse.up();
+  };
+
+  // Draggable items use Pointer Events without HTML5 draggable or hand/grab cursors, and Alt+Arrow is removed.
+  expect(await alphaGroup.locator(".lib-mounted-head").evaluate((el) => ({
+    draggable: el.getAttribute("draggable"),
+    tabIndex: el.getAttribute("tabindex"),
+    cursor: getComputedStyle(el).cursor,
+  }))).toEqual({ draggable: null, tabIndex: null, cursor: "auto" });
+
+  // Reorder L2 library headers via `⋯` menu Move Down / Move Up (with boundary disabled states) and pointer drag.
   const libTitles = () => page.locator(".lib-mounted .lib-mounted-head .lib-title").allTextContents();
   expect(await libTitles()).toEqual(["Alpha Analog Kit", "Beta Filter Kit"]);
-  await alphaGroup.locator(".lib-mounted-head").focus();
-  await page.keyboard.press("Alt+ArrowDown");
+  await alphaGroup.locator(".lib-more-btn").click();
+  await expect(page.locator('.lib-action-menu [data-action="move-library-up"]')).toBeDisabled();
+  await expect(page.locator('.lib-action-menu [data-action="move-library-down"]')).toBeEnabled();
+  await page.locator('.lib-action-menu [data-action="move-library-down"]').click();
   expect(await libTitles()).toEqual(["Beta Filter Kit", "Alpha Analog Kit"]);
+
+  // Move back up via `⋯` menu, then verify real pointer drag reorders without collapsing the library.
+  await alphaGroup.locator(".lib-more-btn").click();
+  await expect(page.locator('.lib-action-menu [data-action="move-library-up"]')).toBeEnabled();
+  await expect(page.locator('.lib-action-menu [data-action="move-library-down"]')).toBeDisabled();
+  await page.locator('.lib-action-menu [data-action="move-library-up"]').click();
+  expect(await libTitles()).toEqual(["Alpha Analog Kit", "Beta Filter Kit"]);
+
+  const betaGroup = page.locator(".lib-mounted", { hasText: "Beta Filter Kit" });
+  await pointerDrag(alphaGroup.locator(".lib-mounted-head"), betaGroup.locator(".lib-mounted-head"), { after: true });
+  expect(await libTitles()).toEqual(["Beta Filter Kit", "Alpha Analog Kit"]);
+  await expect(alphaGroup.locator(".lib-toggle")).toHaveAttribute("aria-expanded", "true");
 
   await page.locator('.lib-layer[data-layer="libraries"] > .lib-layer-head .lib-order-btn').click();
   await page.locator('.lib-action-menu [data-action="lib-order-mount"]').click();
   expect(await libTitles()).toEqual(["Alpha Analog Kit", "Beta Filter Kit"]);
 
-  // Reorder files within Alpha via keyboard Alt+ArrowDown & Reset Order
+  // Reorder files within Alpha via real pointer drag (without opening the dragged file) & Reset Order.
   const alphaFilePaths = () => alphaGroup.locator(".lib-mount-file").evaluateAll((els) => els.map((e) => e.dataset.logicalPath));
   expect(await alphaFilePaths()).toEqual(["top.sp", "bias.sp", "models/v1.inc", "models/v2.inc"]);
-  await alphaGroup.locator('.lib-mount-file[data-logical-path="top.sp"]').focus();
-  await page.keyboard.press("Alt+ArrowDown");
+  await pointerDrag(
+    alphaGroup.locator('.lib-mount-file[data-logical-path="top.sp"]'),
+    alphaGroup.locator('.lib-mount-file[data-logical-path="bias.sp"]'),
+    { after: true },
+  );
   expect(await alphaFilePaths()).toEqual(["bias.sp", "top.sp", "models/v1.inc", "models/v2.inc"]);
 
   await alphaGroup.locator(".lib-more-btn").click();
@@ -634,9 +670,8 @@ test("L3 Global PATH reordering flips actual resolved file content and advances 
   expect(beforeState.text).toContain("1k");
   expect(beforeState.text).not.toContain("99k");
 
-  // Reorder `/pdk-a` below `/pdk-b` via keyboard Alt+ArrowDown -> MUST rebuild with 99k and new rulesVersion!
-  await page.locator('.lib-group[data-group="path:/pdk-a"] .lib-group-head').focus();
-  await page.keyboard.press("Alt+ArrowDown");
+  // Reorder `/pdk-a` below `/pdk-b` via L3 ↓ button and pointer drag -> MUST rebuild with 99k and new rulesVersion!
+  await page.locator('.lib-group[data-group="path:/pdk-a"] .lib-act[title="Move down in PATH"]').click();
   await expect.poll(pathOrder).toEqual(["/pdk-b", "/pdk-a"]);
 
   await expect.poll(async () => {
@@ -653,6 +688,19 @@ test("L3 Global PATH reordering flips actual resolved file content and advances 
 
   const afterRulesVersion = await page.evaluate(async () => (await import("./open.js")).currentSource().rulesVersion);
   expect(afterRulesVersion).not.toBe(beforeState.rulesVersion);
+
+  // Drag `/pdk-a` back above `/pdk-b` with real pointer events, then back down so Reset Order can restore it.
+  const pdkAHead = page.locator('.lib-group[data-group="path:/pdk-a"] .lib-group-head');
+  const pdkBHead = page.locator('.lib-group[data-group="path:/pdk-b"] .lib-group-head');
+  const boxA = await pdkAHead.boundingBox();
+  const boxB = await pdkBHead.boundingBox();
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + boxB.height * 0.25, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(pathOrder).toEqual(["/pdk-a", "/pdk-b"]);
+  await page.locator('.lib-group[data-group="path:/pdk-a"] .lib-act[title="Move down in PATH"]').click();
+  await expect.poll(pathOrder).toEqual(["/pdk-b", "/pdk-a"]);
 
   // Reset PATH order via L3 Reset Order button (`path-order-path`) -> restores `/pdk-a` first (1k)!
   await page.locator('.lib-layer[data-layer="environment"] > .lib-layer-head .lib-order-btn').click();
@@ -956,17 +1004,16 @@ test("Attached dependency rows preserve section on Pin, structured { sha256, siz
   await page.locator("#tab-files").click();
   const l1Order = () => page.locator('.lib-group[data-group="files"] .pool-row .pool-open').allTextContents();
   expect(await l1Order()).toEqual(["top.sp", "pdk.lib", "mounted.sp"]);
-  // Simulate HTML5 dragstart on mounted.sp -> drop on top.sp (must succeed via unified `groupKey: "session-files"`!)
-  await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('.lib-group[data-group="files"] .pool-row')];
-    const fromRow = rows[2]; // mounted.sp (mountFileRow)
-    const toRow = rows[0];   // top.sp (loose fileRow)
-    const dt = new DataTransfer();
-    fromRow.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));
-    toRow.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
-    toRow.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
-    fromRow.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dt }));
-  });
+  // Drag mounted.sp (mountFileRow) above top.sp (loose fileRow) via real pointer events (unified `groupKey: "session-files"`).
+  const mountedRow = page.locator('.lib-group[data-group="files"] .pool-row[data-logical-path="mounted.sp"]');
+  const topLooseRow = page.locator('.lib-group[data-group="files"] .pool-row[data-path="/top.sp"]');
+  const fromBox = await mountedRow.boundingBox();
+  const toBox = await topLooseRow.boundingBox();
+  await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(toBox.x + toBox.width / 2, toBox.y + toBox.height * 0.25, { steps: 8 });
+  await expect(topLooseRow).toHaveClass(/\bdrag-over-above\b/);
+  await page.mouse.up();
   await expect.poll(l1Order).toEqual(["mounted.sp", "top.sp", "pdk.lib"]);
 
   // P2-1: verify mountStore.subscribe did not accumulate duplicate listeners across opens/renders
@@ -2165,4 +2212,93 @@ test("Companion comment files resolve beside netlist physical parent directory e
   expect(mapped.commentPath).toBe("/proj/top.sp.comment.rnl");
   expect(mapped.labeledCommentPath).toBe("/proj/top.sp.review.comment.rnl");
   expect(mapped.includePath).toBe("/proj/models/dep.inc");
+});
+
+test("Dissolved and kind:session files show plain session rows without entry badge and support individual Exclude with redirect cleanup", async ({ page }) => {
+  await openWeb(page);
+
+  // 1. Mount a library with entry label, redirects (include, package, subckt) and file symbol, then Dissolve into Session.
+  await loadManifestJson(page, "analog-amp.rnl.json", {
+    format: 3,
+    kind: "library",
+    id: "analog-amp",
+    name: "Analog Amp",
+    entries: ["top.sp"],
+    redirects: {
+      include: { "models.inc": "models.lib" },
+      package: { amp_sym: "packages/amp_sym.rnl" },
+      subckt: { amp: { to: "cells/amp_v1.sp", definition: "amp", symbol: "packages/amp_sym.rnl" } },
+    },
+    files: {
+      "top.sp": { label: "Top Testbench", text: '* Top\n.include "models.inc"\nX1 a 0 amp\nRtop a 0 10k\n* @RNL { #Rtop @PLACE(0, 0) }\n.end\n' },
+      "models.lib": { text: "* Models\nRm a 0 5k\n" },
+      "cells/amp_v1.sp": { text: ".subckt amp a b\nRa a b 2k\n.ends\n", symbol: "packages/amp_sym.rnl" },
+      "packages/amp_sym.rnl": { text: '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="amp_sym", version="0.1"); }\n' },
+    },
+  });
+
+  await page.locator("#tab-files").click();
+  // Before dissolve: L2 mounted library shows `entry` pill and `label (logicalPath)`.
+  const libGroup = page.locator(".lib-mounted", { hasText: "Analog Amp" });
+  await expect(libGroup.locator('.lib-mount-file[data-logical-path="top.sp"] .lib-pill-entry')).toHaveCount(1);
+  await expect(libGroup.locator('.lib-mount-file[data-logical-path="top.sp"] .pool-open')).toHaveText("Top Testbench (top.sp)");
+
+  // Dissolve into Session.
+  await libGroup.locator(".lib-more-btn").click();
+  await page.locator('.lib-action-menu [data-action="dissolve-library"]').click();
+  const dlg = page.locator("dialog.dialog[open]");
+  await expect(dlg).toBeVisible();
+  await dlg.getByRole("button", { name: "Dissolve into Session", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  await waitIdle(page);
+
+  // After dissolve: L1 Session rows have NO `entry` pill, concise `logicalPath` text, and Exclude buttons.
+  const sessionList = page.locator("#pool-list");
+  await expect(sessionList.locator(".lib-pill-entry")).toHaveCount(0);
+  const topRow = sessionList.locator('.lib-mount-file[data-logical-path="top.sp"]');
+  await expect(topRow.locator(".pool-open")).toHaveText("top.sp");
+  await expect(topRow.locator(".pool-open")).toHaveAttribute("title", /Top Testbench/);
+  await expect(sessionList.locator(".lib-mount-file button", { hasText: /^Exclude$/ })).toHaveCount(4);
+
+  // Exclude referenced files one by one: symbol file, included model file, and subckt target file all succeed cleanly!
+  for (const lp of ["packages/amp_sym.rnl", "models.lib", "cells/amp_v1.sp"]) {
+    await sessionList.locator(`.lib-mount-file[data-logical-path="${lp}"] button`, { hasText: /^Exclude$/ }).click();
+    await expect(sessionList.locator(`.lib-mount-file[data-logical-path="${lp}"]`)).toHaveCount(0);
+    await waitIdle(page);
+  }
+  await expect(sessionList.locator(".lib-mount-file")).toHaveCount(1);
+
+  // 2. Load a `kind: "session"` manifest (case 02 pattern) and confirm active-file Exclude protects unsaved edits.
+  await loadManifestJson(page, "session-patch.rnl.json", {
+    format: 3,
+    kind: "session",
+    entries: ["bench.sp"],
+    files: {
+      "bench.sp": { label: "Session Bench", text: "* Bench\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n" },
+      "extra.inc": { text: "* Extra\n" },
+    },
+  });
+  await page.locator("#tab-files").click();
+  await expect(sessionList.locator(".lib-pill-entry")).toHaveCount(0);
+  const benchRow = sessionList.locator('.lib-mount-file[data-logical-path="bench.sp"]');
+  await expect(benchRow.locator(".pool-open")).toHaveText("bench.sp");
+
+  // Make active `bench.sp` dirty -> clicking Exclude prompts before closing; Cancel keeps it.
+  await page.evaluate(async () => {
+    const { setText } = await import("./edits.js");
+    setText(window.viewer.doc.files[0].path, "* Unsaved bench edit\nR1 a 0 2k\n.end\n");
+  });
+  await benchRow.locator("button", { hasText: /^Exclude$/ }).click();
+  const leaveDlg = page.locator("dialog.dialog[open]");
+  await expect(leaveDlg).toBeVisible();
+  await leaveDlg.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(leaveDlg).toHaveCount(0);
+  await expect(benchRow).toHaveCount(1);
+
+  // Confirm discarding edits removes `bench.sp` and closes the document cleanly.
+  await benchRow.locator("button", { hasText: /^Exclude$/ }).click();
+  await expect(leaveDlg).toBeVisible();
+  await leaveDlg.getByRole("button", { name: "Discard Changes", exact: true }).click();
+  await expect(leaveDlg).toHaveCount(0);
+  await expect(benchRow).toHaveCount(0);
 });
