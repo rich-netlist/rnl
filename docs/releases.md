@@ -77,6 +77,7 @@ downloadable releases are available.
    (2026-12-02) core 0.6.5 alone, with npm `latest`; Viewer stays 0.6.4; and
    (2026-12-13) core 0.6.6 and Viewer 0.6.5, released together, with npm `latest`; and
    (2026-12-16) core 0.6.7 and Viewer 0.6.6, released together, with npm `latest`.
+   (2026-12-22) core 0.7.0 and Viewer 0.7.0, released together, with npm `latest`.
 2. Update the chosen core version and locks, rename/write `release-notes/core/X.Y.Z.md`, and
    set repository variable `CORE_NPM_DIST_TAG` to the agreed `next`, `latest` or `legacy-0.3`.
    Publication fails if this variable is absent or has another value. Do not infer a dist-tag

@@ -9,6 +9,8 @@ compatibility: Reading and writing RNL needs no tools. Checking needs the rnl co
 
 RNL is written in the comments of a SPICE or Spectre netlist. It says how the circuit is drawn as a schematic (which symbols, where things go, how wires run, what the parts mean) while the netlist alone defines the circuit. Simulators ignore the comments, so a netlist with RNL records still simulates as before. This skill covers **RNL 0.4 revision 4** (`spec-0.4-r4`), **Core 0.6.7** and **Viewer 0.6.6**. Keep `@VERSION("0.4")` and standard package version `"0.4"` in the file.
 
+**For Format 3 inputs**, use Core or Viewer 0.7.0 or later. Keep the [manifest and its entry](references/tools.md#format-3-manifests) together when checking or solving. For a sidebar, [push a local manifest snapshot](references/tools.md#format-3-in-a-panel).
+
 **Match the package setting before comparing drawings.** The language and package guides describe files without tool-supplied dependencies. Viewer 0.6.5 and later start with **Use Standard Package** on. The CLI and WebAssembly API default to off. For the same behavior on a plain netlist use `rnl check FILE --include-std` or `rnl solve FILE --include-std -o DIR`. For a portable new entry using standard symbols, declare the collection explicitly as below. Respect an existing version or an empty inline replacement. See [standard package selection](references/tools.md#standard-package-selection) for includes and saving.
 
 A complete file, with the model card that a transistor needs to be drawn (a transistor is drawn by the type of its model card, so one whose card the netlist lacks is not drawn):
