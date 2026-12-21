@@ -1225,5 +1225,16 @@
   "Move to left": "Nach links verschieben",
   "&Theme": "D&esign",
   "S&ystem": "&System",
-  "Show Right Side Panel": "Rechte Seitenleiste anzeigen"
+  "Show Right Side Panel": "Rechte Seitenleiste anzeigen",
+  "Remote Resource Error": "Fehler bei Remote-Ressource",
+  "Some remote dependencies could not be loaded:": "Einige Remote-Abhängigkeiten konnten nicht geladen werden:",
+  "Could not load {0}.": "{0} konnte nicht geladen werden.",
+  "URL: {0}": "URL: {0}",
+  "Error: {0}": "Fehler: {0}",
+  "Reason: {0}": "Ursache: {0}",
+  "Unknown network error.": "Unbekannter Netzwerkfehler.",
+  "Cannot exclude {0}: it has unsaved edits. Save or discard edits first.": "{0} kann nicht ausgeschlossen werden: Es enthält ungespeicherte Änderungen. Speichern oder verwerfen Sie die Änderungen zuerst.",
+  "Could not rebuild after excluding {0}.": "Nach dem Ausschließen von {0} konnte nicht neu erstellt werden.",
+  "Move Up": "Nach oben",
+  "Move Down": "Nach unten"
 }

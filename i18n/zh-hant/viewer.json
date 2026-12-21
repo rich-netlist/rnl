@@ -1225,5 +1225,16 @@
   "Move to left": "移至左側邊欄",
   "&Theme": "佈景主題(&T)",
   "S&ystem": "跟隨系統(&Y)",
-  "Show Right Side Panel": "顯示右側邊欄"
+  "Show Right Side Panel": "顯示右側邊欄",
+  "Remote Resource Error": "遠端資源錯誤",
+  "Some remote dependencies could not be loaded:": "部分遠端相依項目無法載入：",
+  "Could not load {0}.": "無法載入 {0}。",
+  "URL: {0}": "URL：{0}",
+  "Error: {0}": "錯誤：{0}",
+  "Reason: {0}": "原因：{0}",
+  "Unknown network error.": "未知的網路錯誤。",
+  "Cannot exclude {0}: it has unsaved edits. Save or discard edits first.": "無法排除 {0}：其中含有未儲存的編輯。請先儲存或捨棄編輯。",
+  "Could not rebuild after excluding {0}.": "排除 {0} 後無法重新建置。",
+  "Move Up": "上移",
+  "Move Down": "下移"
 }

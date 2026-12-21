@@ -1225,5 +1225,16 @@
   "Move to left": "左へ移動",
   "&Theme": "テーマ(&T)",
   "S&ystem": "システム(&Y)",
-  "Show Right Side Panel": "右サイドパネルを表示"
+  "Show Right Side Panel": "右サイドパネルを表示",
+  "Remote Resource Error": "リモートリソースのエラー",
+  "Some remote dependencies could not be loaded:": "一部のリモート依存関係を読み込めませんでした:",
+  "Could not load {0}.": "{0} を読み込めませんでした。",
+  "URL: {0}": "URL: {0}",
+  "Error: {0}": "エラー: {0}",
+  "Reason: {0}": "理由: {0}",
+  "Unknown network error.": "不明なネットワークエラーです。",
+  "Cannot exclude {0}: it has unsaved edits. Save or discard edits first.": "{0} を除外できません: 未保存の編集があります。先に編集を保存するか破棄してください。",
+  "Could not rebuild after excluding {0}.": "{0} の除外後に再構築できませんでした。",
+  "Move Up": "上へ移動",
+  "Move Down": "下へ移動"
 }
