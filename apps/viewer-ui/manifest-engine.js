@@ -13,7 +13,7 @@ import { getOrFetchCachedContent, invalidateCachedContent } from "./file-reading
 import { effectiveRulesVersion } from "./file-results.js";
 import { showLevel, showManifestBar } from "./manifest-bar.js";
 import { navigate } from "./navigation.js";
-import { networkFetch } from "./network.js";
+import { NetworkFetchError, formatNetworkFailureParagraphs, isNetworkAllowed, networkFetch } from "./network.js";
 import { currentSource, openSource } from "./open.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
@@ -617,6 +617,7 @@ export async function createMountSource(mountId, logicalPath, {
   globalPaths = null,
   configOverride = null,
   discoverUnlisted = false,
+  offlineState = null,
 } = {}) {
   const mount = mountStore.getMount(mountId);
   if (!mount) throw new Error(`Mount ${mountId} is not available.`);
@@ -662,6 +663,36 @@ export async function createMountSource(mountId, logicalPath, {
   const discoverDeps = isNativeDesktop || (discoverUnlisted && allowLocal);
   const loadedTexts = {};
   const unlistedPhysicalPaths = new Map();
+  const networkFailures = [];
+  const seenFailureKeys = new Set();
+  // Scoped strictly to this single open: once the user chooses "Stay offline", avoid re-prompting
+  // for additional remote dependencies in the same open while keeping future opens interactive.
+  const openOffline = offlineState && typeof offlineState === "object"
+    ? offlineState
+    : { stayedOffline: false };
+  const recordNetworkFailure = (depLp, error) => {
+    if (!error || error.stayedOffline === true) return;
+    const depEntry = mount.manifest?.files?.[depLp];
+    const isRemoteDep = Boolean(
+      error instanceof NetworkFetchError
+      || error.url
+      || depEntry?.anchored_source?.kind === "remote",
+    );
+    if (!isRemoteDep) return;
+    // Skip silent background `network-denied` when access is off without a foreground consent prompt.
+    if (error.kind === "network-denied" && error.origin) return;
+    const url = String(error.url || depEntry?.anchored_source?.url || "").trim();
+    const key = url || `${depLp}:${error.kind || ""}`;
+    if (seenFailureKeys.has(key)) return;
+    seenFailureKeys.add(key);
+    networkFailures.push({
+      logicalPath: depLp,
+      url,
+      kind: typeof error.kind === "string" && error.kind ? error.kind : "fetch-failed",
+      status: typeof error.status === "number" && Number.isFinite(error.status) ? error.status : null,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  };
   const visited = new Set();
   const queue = [...preloadSet].map((lp) => ({ lp, physicalPath: null }));
 
@@ -675,6 +706,7 @@ export async function createMountSource(mountId, logicalPath, {
     try {
       const text = await readMountFileText(mount, lp, {
         reload,
+        foreground: !openOffline.stayedOffline || isNetworkAllowed(),
         callerTrust: trust,
         callerBase,
         physicalPath,
@@ -694,9 +726,18 @@ export async function createMountSource(mountId, logicalPath, {
         }
       }
     } catch (error) {
+      if (
+        error?.stayedOffline === true
+        || (openOffline.stayedOffline && !isNetworkAllowed() && error?.kind === "network-denied")
+      ) {
+        openOffline.stayedOffline = true;
+        if (lp === norm) throw error;
+        continue;
+      }
       if (lp === norm || error?.kind === "integrity-mismatch" || error?.kind === "trust-denied") {
         throw error;
       }
+      recordNetworkFailure(lp, error);
     }
   }
 
@@ -740,6 +781,7 @@ export async function createMountSource(mountId, logicalPath, {
           : null;
         const text = await readMountFileText(mount, lp, {
           reload: again,
+          foreground: !openOffline.stayedOffline || isNetworkAllowed(),
           callerTrust: trust,
           callerBase,
           physicalPath: fallbackPhysical,
@@ -758,6 +800,27 @@ export async function createMountSource(mountId, logicalPath, {
         }
       } catch (err) {
         if (err?.kind === "trust-denied") return null;
+        if (
+          err?.stayedOffline === true
+          || (openOffline.stayedOffline && !isNetworkAllowed() && err?.kind === "network-denied")
+        ) {
+          openOffline.stayedOffline = true;
+          if (lp === norm) throw err;
+          return null;
+        }
+        const isRemoteDep = Boolean(
+          err instanceof NetworkFetchError
+          || err?.url
+          || mount.manifest?.files?.[lp]?.anchored_source?.kind === "remote",
+        );
+        if (lp !== norm && err?.kind === "integrity-mismatch" && isRemoteDep) {
+          recordNetworkFailure(lp, err);
+          throw err;
+        }
+        if (lp !== norm && err?.kind !== "integrity-mismatch" && isRemoteDep) {
+          recordNetworkFailure(lp, err);
+          return null;
+        }
         throw err;
       }
     }
@@ -782,6 +845,7 @@ export async function createMountSource(mountId, logicalPath, {
     ...(readonly ? { readonly: true } : {}),
     ...(diskPath ? { diskPath } : {}),
     buildContext,
+    networkFailures,
     manifestFormats: compiled.formats,
     rulesVersion: compiled.rulesVersion,
     physicalPathOf: (docFilePath) => resolveMountPhysicalPath(mount, wsPath, docFilePath, trust, unlistedPhysicalPaths),
@@ -902,7 +966,12 @@ function isTargetTrustAllowed(mount, lp, callerTrust, explicitIncoming = false) 
  * Handles both `config.level` (with optional `config.file`) AND `config.file`-only manifests,
  * strictly enforcing `callerTrust` compatibility so restricted manifests never navigate into local files.
  */
-async function navigateMountLocation(mount, cfg, callerTrust = null) {
+async function navigateMountLocation(
+  mount,
+  cfg,
+  callerTrust = null,
+  { reportedFailures = null, reportNetworkErrors = true, offlineState = null } = {},
+) {
   if (!mount || !cfg) return;
   const effectiveTrust = callerTrust
     ?? (mount.activeEntry ? mount.manifest?.files?.[mount.activeEntry]?.trust : null)
@@ -937,6 +1006,9 @@ async function navigateMountLocation(mount, cfg, callerTrust = null) {
       await openMountEntry(mount.mountId, normFile, {
         navigateLocation: false,
         promptDisplay: false,
+        reportNetworkErrors,
+        reportedFailures,
+        offlineState,
       });
     }
   }
@@ -948,7 +1020,10 @@ async function navigateMountLocation(mount, cfg, callerTrust = null) {
  *   2. `config.auto_include` / `config.include_std`: already scoped inside `buildContext`.
  *   3. `config.display`: prompt ONCE on first entry; restored on leave, re-applied on re-enter.
  */
-export async function applyMountConfig(mount, { navigateLocation = true, promptDisplay = true } = {}) {
+export async function applyMountConfig(
+  mount,
+  { navigateLocation = true, promptDisplay = true, reportedFailures = null, reportNetworkErrors = true, offlineState = null } = {},
+) {
   if (!mount || mount.mountId === SESSION_MOUNT_ID) return;
   const cfg = mount.manifest?.config || {};
 
@@ -968,7 +1043,7 @@ export async function applyMountConfig(mount, { navigateLocation = true, promptD
     const activeTrust = (mount.activeEntry ? mount.manifest?.files?.[mount.activeEntry]?.trust : null)
       ?? mount.manifest?.trust
       ?? "local-user";
-    await navigateMountLocation(mount, cfg, activeTrust);
+    await navigateMountLocation(mount, cfg, activeTrust, { reportedFailures, reportNetworkErrors, offlineState });
   }
 
   // Part 3: one-time prompt for `config.display`, scoped to files of this mount.
@@ -991,17 +1066,68 @@ export async function openMountEntry(mountId, logicalPath, {
   confirmed = false,
   navigateLocation = false,
   promptDisplay = true,
+  reportNetworkErrors = true,
+  reportedFailures = null,
+  offlineState = null,
   configOverride = null,
   options = {},
 } = {}) {
   const mount = mountStore.getMount(mountId);
-  if (!mount) return false;
   const norm = normalizeLogicalPath(logicalPath);
-  const source = await createMountSource(mountId, norm, { reload: fresh, configOverride });
+  if (!mount || !Object.hasOwn(mount.manifest?.files || {}, norm)) return false;
+  const openOffline = offlineState && typeof offlineState === "object"
+    ? offlineState
+    : { stayedOffline: false };
+  const source = await createMountSource(mountId, norm, {
+    reload: fresh,
+    configOverride,
+    offlineState: openOffline,
+  });
+  // Guard against concurrent removal of the file or library while async fetches were pending.
+  if (mountStore.getMount(mountId) !== mount || !Object.hasOwn(mount.manifest?.files || {}, norm)) {
+    return false;
+  }
   const ok = await openSource(source, keep, edited, fresh, navigation, null, confirmed, options);
-  if (ok) {
+  const stillMounted = mountStore.getMount(mountId) === mount && Object.hasOwn(mount.manifest?.files || {}, norm);
+  const seenReported = reportedFailures instanceof Set ? reportedFailures : new Set();
+  if (ok && stillMounted) {
     mount.activeEntry = norm;
-    await applyMountConfig(mount, { navigateLocation, promptDisplay });
+    await applyMountConfig(mount, {
+      navigateLocation,
+      promptDisplay,
+      reportedFailures: seenReported,
+      reportNetworkErrors,
+      offlineState: openOffline,
+    });
+  }
+  const ownsDisplay = Boolean(ok) || entrySource(currentSource()) === source;
+  if (
+    stillMounted
+    && ownsDisplay
+    && reportNetworkErrors !== false
+    && !options?.silentError
+    && !shell.embed
+    && !shell.panel
+    && source.networkFailures?.length > 0
+  ) {
+    const freshFailures = source.networkFailures.filter((failure) => {
+      const key = `${failure.logicalPath}\0${failure.url}\0${failure.kind || ""}\0${failure.status ?? ""}`;
+      if (seenReported.has(key)) return false;
+      seenReported.add(key);
+      return true;
+    });
+    if (freshFailures.length > 0) {
+      await inform({
+        title: m("Remote Resource Error"),
+        paragraphs: [
+          m("Some remote dependencies could not be loaded:"),
+          ...freshFailures.flatMap((failure) => formatNetworkFailureParagraphs(failure, {
+            label: failure.logicalPath,
+            url: failure.url,
+          })),
+        ],
+      });
+    }
   }
   return Boolean(ok);
 }
@@ -1175,10 +1301,14 @@ export async function mountAndOpenManifest({
     return { mount, manifest, opened: false };
   }
 
+  const reportedFailures = new Set();
+  const offlineState = { stayedOffline: false };
   const opened = await openMountEntry(mount.mountId, entryPath, {
     confirmed: leaveConfirmed,
     navigateLocation: kind === "library",
     promptDisplay: kind === "library",
+    reportedFailures,
+    offlineState,
     configOverride: kind === "session" ? oneShotConfig : null,
   });
 
@@ -1187,7 +1317,7 @@ export async function mountAndOpenManifest({
     mountStore.consumeSessionOneShotConfig();
     if (opened && oneShotConfig) {
       if (oneShotConfig.level || oneShotConfig.file) {
-        await navigateMountLocation(mount, oneShotConfig, incomingTrust);
+        await navigateMountLocation(mount, oneShotConfig, incomingTrust, { reportedFailures, offlineState });
       }
       if (oneShotConfig.display && Object.keys(oneShotConfig.display).length > 0) {
         const sessionPaths = new Set(

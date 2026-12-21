@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   NetworkFetchError,
   decodeBase64,
+  formatNetworkErrorCode,
+  formatNetworkFailureParagraphs,
   isNetworkAllowed,
   isNetworkSessionGranted,
   isRemoteSource,
@@ -222,4 +224,54 @@ test("isRemoteSource identifies remote trust sources and nested view entrySource
   assert.equal(isRemoteSource({ path: "/remote/a.sp", trust: "remote" }, { platform: "web" }), true);
   assert.equal(isRemoteSource({ url: "https://example.org/a.sp" }, { platform: "desktop" }), true);
   assert.equal(isRemoteSource({ view: "sub.inc", entrySource: { path: "/remote/a.sp", remote: true } }, { platform: "desktop" }), true);
+});
+
+test("NetworkFetchError preserves host HTTP status and formats error code, URL, and reason", async () => {
+  resetNetworkSessionGrant();
+  await assert.rejects(
+    networkFetch({
+      url: "https://bad.example.test/remote_bias.inc",
+      purpose: "file",
+      foreground: true,
+      targetShell: {
+        platform: "desktop",
+        networkFetch: async () => ({
+          ok: false,
+          kind: "fetch-failed",
+          status: 502,
+          message: "remote server returned HTTP 502",
+        }),
+      },
+    }),
+    (err) => {
+      assert.ok(err instanceof NetworkFetchError);
+      assert.equal(err.kind, "fetch-failed");
+      assert.equal(err.status, 502);
+      assert.equal(err.url, "https://bad.example.test/remote_bias.inc");
+      assert.equal(formatNetworkErrorCode(err), "HTTP 502 (fetch-failed)");
+      const lines = formatNetworkFailureParagraphs(err, { label: "remote_bias.inc" }).map(String);
+      assert.deepEqual(lines, [
+        "Could not load remote_bias.inc.",
+        "URL: https://bad.example.test/remote_bias.inc",
+        "Error: HTTP 502 (fetch-failed)",
+        "Reason: remote server returned HTTP 502",
+      ]);
+      return true;
+    },
+  );
+
+  const dnsErr = new NetworkFetchError("fetch-failed", "DNS resolution failed: no such host (os error 11001)", {
+    url: "https://nonexistent.invalid/bias.inc",
+  });
+  assert.equal(dnsErr.status, null);
+  assert.equal(formatNetworkErrorCode(dnsErr), "fetch-failed");
+  assert.deepEqual(
+    formatNetworkFailureParagraphs(dnsErr, { label: "bias.inc" }).map(String),
+    [
+      "Could not load bias.inc.",
+      "URL: https://nonexistent.invalid/bias.inc",
+      "Error: fetch-failed",
+      "Reason: DNS resolution failed: no such host (os error 11001)",
+    ],
+  );
 });

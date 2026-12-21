@@ -192,7 +192,12 @@ async function loadLibrary({ path, url, manifest, mode = "auto", entry, applyCon
     if (!isTrustCompatible(origin === "remote" ? "remote" : shell.panel ? "panel-snapshot" : "embed-inline", file.trust)) {
       return failure("refused", "The entry is outside the supplied source.");
     }
-    opened = await openMountEntry(mount.mountId, lp, { configOverride, navigateLocation: applyConfig && !entry, promptDisplay: applyConfig });
+    opened = await openMountEntry(mount.mountId, lp, {
+      configOverride,
+      navigateLocation: applyConfig && !entry,
+      promptDisplay: applyConfig,
+      reportNetworkErrors: false,
+    });
     if (!opened) return failure("failed", "Could not open the library entry.");
   }
   return done({ mountId: mount.mountId, opened, logicalPath: lp ?? null });
@@ -211,7 +216,11 @@ async function removeLibrary({ mountId, logicalPath }) {
   const { parseManifestViaRust, mergeManifestsViaRust } = await import("./manifest-engine.js");
   const remove = async () => {
     if (logicalPath !== undefined) {
-      await mountStore.removeLogicalFile(mountId, logicalPath, { parseManifest: parseManifestViaRust, mergeManifests: mergeManifestsViaRust });
+      await mountStore.removeLogicalFile(mountId, logicalPath, {
+        parseManifest: parseManifestViaRust,
+        mergeManifests: mergeManifestsViaRust,
+        origin: shell.panel ? "panel" : "local",
+      });
     } else if (mountId === SESSION_MOUNT_ID) mountStore.clearSession();
     else mountStore.unmountLibrary(mountId);
     return true;

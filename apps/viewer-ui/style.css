@@ -1972,7 +1972,8 @@ body.menubar-shown { grid-template-rows: auto minmax(0, 1fr) auto; }
   padding: 4px 8px;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace, var(--ui-cjk);
   font-size: 12.5px;
-  background: var(--canvas);
+  color: var(--fg);
+  background: var(--tab);
   border: 1px solid var(--line);
   border-radius: 4px;
 }
@@ -2153,8 +2154,7 @@ button.pool-include-open:hover .pool-include-name { text-decoration: underline; 
 .pool-origin-badge[data-origin="redirect"] { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 50%, var(--line)); }
 .pool-origin-badge[data-origin="auto-include"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .pool-origin-badge[data-origin="path"] { color: var(--fg); }
-.lib-draggable { cursor: grab; }
-.lib-draggable.dragging { opacity: 0.45; }
+.lib-draggable.dragging { opacity: 0.45; user-select: none; }
 .lib-draggable.drag-over-above { box-shadow: inset 0 2px 0 var(--accent); }
 .lib-draggable.drag-over-below { box-shadow: inset 0 -2px 0 var(--accent); }
 .lib-action-menu .lib-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }

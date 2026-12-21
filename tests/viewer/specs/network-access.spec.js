@@ -832,3 +832,383 @@ test("pool order swap refreshes outline while keeping content cache, PATH packag
   expect(report.lazyUiReads).toBe(0);
   expect(report.directDetect).toBeNull();
 });
+
+test("dark UI theme renders Network Access origin code box with high contrast and surfaces remote fetch errors after consent", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", { platform: "desktop", network: "ipc" });
+  const dialog = page.locator("dialog.dialog");
+
+  // 1. Dark UI theme: `.network-origin code` must use dark `--tab` surface (#2b2b30) with light `--fg` text (#e8e8ea).
+  await page.evaluate(() => window.viewer.command("theme-dark"));
+  await page.evaluate(() => window.fakeShell.menu("check-updates"));
+  await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+  const originCode = dialog.locator(".network-origin code");
+  await expect(originCode).toHaveCSS("background-color", "rgb(43, 43, 48)");
+  await expect(originCode).toHaveCSS("color", "rgb(232, 232, 234)");
+  await dialog.getByRole("button", { name: "Stay offline" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // 2. Mount a Format 3 library with a local inline entry (`top.sp`) and an unreachable remote dependency (`remote_bias.inc`).
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { mountStore } = await import("./library-mounts.js");
+    let granted = false;
+    shell.networkGrant = async () => { granted = true; return { ok: true, scope: "session" }; };
+    shell.networkFetch = async (req) => {
+      if (!granted) {
+        return {
+          ok: false,
+          kind: "network-denied",
+          origin: new URL(req.url).origin,
+          message: "Network access is turned off.",
+        };
+      }
+      return {
+        ok: false,
+        kind: "fetch-failed",
+        status: 502,
+        message: "remote server returned HTTP 502",
+      };
+    };
+    const manifest = {
+      format: 3,
+      kind: "library",
+      id: "remote-fail-kit",
+      name: "Remote Fail Kit",
+      entries: ["top.sp"],
+      pool: ["remote_bias.inc"],
+      files: {
+        "top.sp": {
+          source: { kind: "text", text: '* Top\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n' },
+          anchored_source: { kind: "inline" },
+          trust: "local-user",
+          paths: [],
+          redirects: { include: {}, package: {}, subckt: {} },
+        },
+        "remote_bias.inc": {
+          source: { kind: "src", value: "https://fail.example.test/remote_bias.inc" },
+          anchored_source: { kind: "remote", url: "https://fail.example.test/remote_bias.inc" },
+          trust: "local-user",
+          paths: [],
+          redirects: { include: {}, package: {}, subckt: {} },
+        },
+      },
+      meta: {},
+      leaves: [],
+      paths: [],
+      redirects: { include: {}, package: {}, subckt: {} },
+      order: ["top.sp", "remote_bias.inc"],
+      config: { display: {}, display_ignored: [] },
+      trust: "local-user",
+      compat: { mode: "native-format3" },
+    };
+    mountStore.mountLibrary({ manifest, origin: "local", base: "/remote-fail" });
+  });
+
+  await page.locator("#tab-files").click();
+  const remoteRow = page.locator('.lib-mounted .lib-mount-file[data-logical-path="remote_bias.inc"] .pool-open');
+  const topRow = page.locator('.lib-mounted .lib-mount-file[data-logical-path="top.sp"] .pool-open');
+  await expect(remoteRow).toBeVisible();
+
+  // 2a. Clicking remote file while offline and choosing "Stay offline" shows NO follow-up error modal.
+  await remoteRow.click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+  await dialog.getByRole("button", { name: "Stay offline" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.waitForTimeout(100);
+  await expect(dialog).toHaveCount(0);
+
+  // 2b. Clicking remote file and allowing for this session surfaces URL, HTTP status/kind, and underlying reason.
+  await remoteRow.click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+  await dialog.getByRole("button", { name: "Allow for this session" }).click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Remote Resource Error");
+  await expect(dialog).toContainText("remote_bias.inc");
+  await expect(dialog).toContainText("https://fail.example.test/remote_bias.inc");
+  await expect(dialog).toContainText("HTTP 502 (fetch-failed)");
+  await expect(dialog).toContainText("remote server returned HTTP 502");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // 2c. Clicking primary entry (`top.sp`) opens the entry AND reports its failed remote dependency (`remote_bias.inc`).
+  await page.evaluate(() => { window.fakeShell.next = "04-hierarchy"; });
+  await topRow.click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Remote Resource Error");
+  await expect(dialog).toContainText("Some remote dependencies could not be loaded:");
+  await expect(dialog).toContainText("remote_bias.inc");
+  await expect(dialog).toContainText("https://fail.example.test/remote_bias.inc");
+  await expect(dialog).toContainText("HTTP 502 (fetch-failed)");
+  await expect(dialog).toContainText("remote server returned HTTP 502");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("openMountEntry guards concurrent file removal, suppresses repeat Stay offline prompts per open, and deduplicates config.file errors (P1-1, P1-2, P2-2)", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", { platform: "desktop", network: "ipc" });
+  const dialog = page.locator("dialog.dialog");
+
+  // P1-1: If a file is removed while its remote fetch is still pending, stale openMountEntry must not open it or revive activeEntry.
+  const raceResult = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { openMountEntry } = await import("./manifest-engine.js");
+    const { currentSource } = await import("./open.js");
+    let releaseFetch;
+    const fetchStarted = new Promise((resolve) => { window.__markRaceFetch = resolve; });
+    shell.networkFetch = async (req) => {
+      window.__markRaceFetch();
+      await new Promise((resolve) => { releaseFetch = resolve; });
+      return {
+        ok: true,
+        bytes: btoa("* slow remote\nR1 a 0 1k\n.end\n"),
+        contentType: "text/plain",
+        finalUrl: req.url,
+      };
+    };
+    const m = mountStore.mountLibrary({
+      manifest: {
+        format: 3,
+        kind: "library",
+        id: "race-kit",
+        name: "Race Kit",
+        entries: ["keep.sp", "slow.sp"],
+        files: {
+          "keep.sp": {
+            source: { kind: "text", text: "* keep\nR1 a 0 1k\n.end\n" },
+            anchored_source: { kind: "inline" },
+            trust: "local-user",
+            paths: [],
+            redirects: { include: {}, package: {}, subckt: {} },
+          },
+          "slow.sp": {
+            source: { kind: "src", value: "https://slow.example.test/slow.sp" },
+            anchored_source: { kind: "remote", url: "https://slow.example.test/slow.sp" },
+            trust: "local-user",
+            paths: [],
+            redirects: { include: {}, package: {}, subckt: {} },
+          },
+        },
+        meta: {},
+        leaves: [],
+        pool: [],
+        paths: [],
+        redirects: { include: {}, package: {}, subckt: {} },
+        order: ["keep.sp", "slow.sp"],
+        config: { display: {}, display_ignored: [] },
+        trust: "local-user",
+        compat: { mode: "native-format3" },
+      },
+      origin: "local",
+      base: "/race",
+    });
+    const beforeSource = currentSource();
+    const pending = openMountEntry(m.mountId, "slow.sp");
+    await fetchStarted;
+    delete m.manifest.files["slow.sp"];
+    releaseFetch();
+    const opened = await pending;
+    const result = {
+      opened,
+      sameSource: currentSource() === beforeSource,
+      activeEntry: m.activeEntry,
+    };
+    mountStore.unmountLibrary(m.mountId);
+    return result;
+  });
+  expect(raceResult).toEqual({ opened: false, sameSource: true, activeEntry: "keep.sp" });
+
+  // P1-2: Choosing "Stay offline" once suppresses repeat consent dialogs for additional remote deps in the same open,
+  // while a brand-new user click on a remote file still prompts again.
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { resetNetworkSessionGrant } = await import("./network.js");
+    resetNetworkSessionGrant();
+    window.__networkCalls = [];
+    shell.networkGrant = async () => ({ ok: true, scope: "session" });
+    shell.networkFetch = async (req) => {
+      window.__networkCalls.push(req.url);
+      return {
+        ok: false,
+        kind: "network-denied",
+        origin: new URL(req.url).origin,
+        message: "Network access is turned off.",
+      };
+    };
+    const m = mountStore.mountLibrary({
+      manifest: {
+        format: 3,
+        kind: "library",
+        id: "multi-remote-kit",
+        name: "Multi Remote Kit",
+        entries: ["top.sp"],
+        pool: ["dep1.inc", "dep2.inc"],
+        files: {
+          "top.sp": {
+            source: { kind: "text", text: "* top\nR1 a 0 1k\n.end\n" },
+            anchored_source: { kind: "inline" },
+            trust: "local-user",
+            paths: [],
+            redirects: { include: {}, package: {}, subckt: {} },
+          },
+          "dep1.inc": {
+            source: { kind: "src", value: "https://one.example.test/dep1.inc" },
+            anchored_source: { kind: "remote", url: "https://one.example.test/dep1.inc" },
+            trust: "local-user",
+            paths: [],
+            redirects: { include: {}, package: {}, subckt: {} },
+          },
+          "dep2.inc": {
+            source: { kind: "src", value: "https://two.example.test/dep2.inc" },
+            anchored_source: { kind: "remote", url: "https://two.example.test/dep2.inc" },
+            trust: "local-user",
+            paths: [],
+            redirects: { include: {}, package: {}, subckt: {} },
+          },
+        },
+        meta: {},
+        leaves: [],
+        paths: [],
+        redirects: { include: {}, package: {}, subckt: {} },
+        order: ["top.sp", "dep1.inc", "dep2.inc"],
+        config: { display: {}, display_ignored: [] },
+        trust: "local-user",
+        compat: { mode: "native-format3" },
+      },
+      origin: "local",
+      base: "/multi",
+    });
+    window.__multiMountId = m.mountId;
+    window.fakeShell.next = "04-hierarchy";
+  });
+
+  await page.locator("#tab-files").click();
+  await page.locator('.lib-mounted[data-mount] .lib-mount-file[data-logical-path="top.sp"] .pool-open').click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+  await dialog.getByRole("button", { name: "Stay offline" }).click();
+  await expect(dialog).toHaveCount(0);
+  // Wait briefly to verify no second consent dialog or error dialog appears for dep2.inc.
+  await page.waitForTimeout(150);
+  await expect(dialog).toHaveCount(0);
+
+  // Starting a NEW open by clicking dep1.inc directly still prompts for consent.
+  await page.locator('.lib-mounted .lib-mount-file[data-logical-path="dep1.inc"] .pool-open').click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+  await dialog.getByRole("button", { name: "Stay offline" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // P2-2: Recursive openMountEntry triggered by config.file reports a shared failed pool dependency only ONCE.
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { openMountEntry } = await import("./manifest-engine.js");
+    mountStore.unmountLibrary(window.__multiMountId);
+    shell.networkFetch = async () => ({
+      ok: false,
+      kind: "fetch-failed",
+      status: 502,
+      message: "remote server returned HTTP 502",
+    });
+    const m = mountStore.mountLibrary({
+      manifest: {
+        format: 3,
+        kind: "library",
+        id: "cfg-dedup-kit",
+        name: "Config Dedup Kit",
+        entries: ["a.sp", "b.sp"],
+        pool: ["broken.inc"],
+        files: {
+          "a.sp": {
+            source: { kind: "text", text: "* a\nR1 a 0 1k\n.end\n" },
+            anchored_source: { kind: "inline" },
+            trust: "local-user",
+            paths: [],
+            redirects: { include: {}, package: {}, subckt: {} },
+          },
+          "b.sp": {
+            source: { kind: "text", text: "* b\nR1 a 0 2k\n.end\n" },
+            anchored_source: { kind: "inline" },
+            trust: "local-user",
+            paths: [],
+            redirects: { include: {}, package: {}, subckt: {} },
+          },
+          "broken.inc": {
+            source: { kind: "src", value: "https://broken.example.test/broken.inc" },
+            anchored_source: { kind: "remote", url: "https://broken.example.test/broken.inc" },
+            trust: "local-user",
+            paths: [],
+            redirects: { include: {}, package: {}, subckt: {} },
+          },
+        },
+        meta: {},
+        leaves: [],
+        paths: [],
+        redirects: { include: {}, package: {}, subckt: {} },
+        order: ["a.sp", "b.sp", "broken.inc"],
+        config: { file: "b.sp", display: {}, display_ignored: [] },
+        trust: "local-user",
+        compat: { mode: "native-format3" },
+      },
+      origin: "local",
+      base: "/cfg-dedup",
+    });
+    const origBuild = shell.build.bind(shell);
+    shell.build = async (src, ...rest) => {
+      window.fakeShell.next = "04-hierarchy";
+      return origBuild(src, ...rest);
+    };
+    window.__dedupPromise = openMountEntry(m.mountId, "a.sp", { navigateLocation: true, promptDisplay: false });
+  });
+  await expect(dialog.locator(".dialog-title")).toHaveText("Remote Resource Error");
+  await expect(dialog).toContainText("broken.inc");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => window.__dedupPromise);
+  await page.waitForTimeout(100);
+  await expect(dialog).toHaveCount(0);
+});
+
+test("lazy Web source.read integrity-mismatch on a non-entry remote dependency rejects it and shows Remote Resource Error (P2-1)", async ({ page }) => {
+  test.skip(!process.env.RNL_WEB_URL, "the web site is not built");
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
+  await expect(page.locator("#menubar")).toBeVisible();
+
+  await page.route("https://tampered.example.test/bad_dep.inc", (route) => route.fulfill({
+    status: 200,
+    contentType: "text/plain",
+    headers: { "access-control-allow-origin": "*" },
+    body: "* tampered content\nRbad a 0 99k\n",
+  }));
+
+  await page.evaluate(async () => {
+    const { parseManifestViaRust, openMountEntry } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const parsed = await parseManifestViaRust({
+      input: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "lazy-integrity-kit",
+        entries: ["top.sp"],
+        files: {
+          "top.sp": { text: '* Top\n.include "bad_dep.inc"\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n' },
+          "bad_dep.inc": {
+            src: "https://tampered.example.test/bad_dep.inc",
+            sha256: "0".repeat(64),
+          },
+        },
+      }),
+      origin: "local",
+      base: "/lazy-int",
+    });
+    const m = mountStore.mountLibrary({ manifest: parsed, origin: "local", base: "/lazy-int" });
+    window.__lazyIntResult = openMountEntry(m.mountId, "top.sp", { promptDisplay: false });
+  });
+
+  const dialog = page.locator("dialog.dialog");
+  await expect(dialog.locator(".dialog-title")).toHaveText("Remote Resource Error");
+  await expect(dialog).toContainText("bad_dep.inc");
+  await expect(dialog).toContainText("https://tampered.example.test/bad_dep.inc");
+  await expect(dialog).toContainText("integrity-mismatch");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => window.__lazyIntResult)).toBe(false);
+});

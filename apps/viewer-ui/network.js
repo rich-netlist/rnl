@@ -33,13 +33,46 @@ export function decodeBase64(base64) {
 
 /** Structured error matching `rnl_net::FetchErrorKind` 1:1. */
 export class NetworkFetchError extends Error {
-  constructor(kind, message, { origin = null, url = "" } = {}) {
+  constructor(kind, message, { origin = null, url = "", status = null } = {}) {
     super(message);
     this.name = "NetworkFetchError";
     this.kind = FETCH_ERROR_KINDS.has(kind) ? kind : "fetch-failed";
     this.origin = origin;
     this.url = url;
+    this.status = typeof status === "number" && Number.isFinite(status) ? status : null;
   }
+}
+
+/**
+ * Format a compact error code/type label for a network or remote-resource failure
+ * (e.g. `HTTP 502 (fetch-failed)`, `HTTP 404 (not-found)`, or `fetch-failed`).
+ */
+export function formatNetworkErrorCode(error) {
+  const status = typeof error?.status === "number" && Number.isFinite(error.status) ? error.status : null;
+  const kind = typeof error?.kind === "string" && error.kind ? error.kind : "";
+  if (status !== null && kind) return `HTTP ${status} (${kind})`;
+  if (status !== null) return `HTTP ${status}`;
+  if (kind) return kind;
+  return "";
+}
+
+/**
+ * Build localized paragraphs describing a failed remote or mounted resource fetch,
+ * surfacing file name, remote URL, error code/type, and underlying reason.
+ */
+export function formatNetworkFailureParagraphs(error, { label = "", url = "" } = {}) {
+  const targetUrl = String(url || error?.url || "").trim();
+  const code = formatNetworkErrorCode(error);
+  const rawReason = error instanceof Error
+    ? error.message
+    : (typeof error?.message === "string" ? error.message : String(error ?? ""));
+  const reason = rawReason.trim() || String(m("Unknown network error."));
+  const paragraphs = [];
+  if (label) paragraphs.push(m`Could not load ${label}.`);
+  if (targetUrl) paragraphs.push(m`URL: ${targetUrl}`);
+  if (code) paragraphs.push(m`Error: ${code}`);
+  paragraphs.push(m`Reason: ${reason}`);
+  return paragraphs;
 }
 
 /** Whether persistent `network-access` is enabled (`false` by default). */
@@ -247,6 +280,7 @@ export async function networkFetch({
       throw new NetworkFetchError(res?.kind || "fetch-failed", res?.message || "Network request failed.", {
         origin: res?.origin ?? null,
         url,
+        status: res?.status ?? null,
       });
     }
     let bytes;
@@ -308,9 +342,10 @@ export async function networkFetch({
       throw err;
     }
     if (response.status === 404) {
-      const err = new NetworkFetchError("not-found", `404 ${response.statusText || "Not Found"}`.trim(), { url });
-      err.status = 404;
-      throw err;
+      throw new NetworkFetchError("not-found", `404 ${response.statusText || "Not Found"}`.trim(), {
+        url,
+        status: 404,
+      });
     }
     if (!response.ok) {
       const rateLimited = response.headers?.get?.("x-ratelimit-remaining") === "0";
@@ -319,9 +354,8 @@ export async function networkFetch({
         rateLimited
           ? "rate-limit"
           : `${response.status} ${response.statusText || ""}`.trim(),
-        { url },
+        { url, status: response.status },
       );
-      err.status = response.status;
       err.rateLimited = rateLimited;
       throw err;
     }

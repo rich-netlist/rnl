@@ -59,6 +59,8 @@ pub enum NetworkFetchResponse {
     Err {
         ok: bool,
         kind: FetchErrorKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
@@ -66,8 +68,8 @@ pub enum NetworkFetchResponse {
 }
 
 impl NetworkFetchResponse {
-    fn err(kind: FetchErrorKind, message: impl Into<String>, origin: Option<String>) -> Self {
-        Self::Err { ok: false, kind, message: message.into(), origin }
+    fn err(kind: FetchErrorKind, message: impl Into<String>, origin: Option<String>, status: Option<u16>) -> Self {
+        Self::Err { ok: false, kind, status, message: message.into(), origin }
     }
 }
 
@@ -126,16 +128,18 @@ impl NetworkAccess {
                 FetchErrorKind::NetworkDenied,
                 format!("Unsupported network fetch purpose {:?}.", req.purpose),
                 None,
+                None,
             );
         }
         let parsed = match parse_url(&req.url) {
             Ok(parsed) => parsed,
-            Err(err) => return NetworkFetchResponse::err(err.kind, err.message, None),
+            Err(err) => return NetworkFetchResponse::err(err.kind, err.message, None, err.status),
         };
         if parsed.scheme == "http" && !(allow_loopback_http && parsed.is_loopback) {
             return NetworkFetchResponse::err(
                 FetchErrorKind::NetworkDenied,
                 "Plain http:// URLs are not permitted; only https:// is allowed.",
+                None,
                 None,
             );
         }
@@ -145,6 +149,7 @@ impl NetworkAccess {
                 FetchErrorKind::NetworkDenied,
                 "Network access is turned off.",
                 Some(origin),
+                None,
             );
         }
         let integrity = req.integrity.map(|i| IntegrityCheck { sha256: i.sha256, size: i.size });
@@ -156,7 +161,7 @@ impl NetworkAccess {
                 content_type: resp.content_type,
                 final_url: resp.url,
             },
-            Err(err) => NetworkFetchResponse::err(err.kind, err.message, None),
+            Err(err) => NetworkFetchResponse::err(err.kind, err.message, None, err.status),
         }
     }
 }
@@ -295,10 +300,13 @@ mod tests {
             NetworkFetchResponse::Err {
                 ok: false,
                 kind: FetchErrorKind::NetworkDenied,
+                status: None,
                 message: "Network access is turned off.".into(),
                 origin: Some("https://example.org:8443".into()),
             }
         );
+        let serialized = serde_json::to_value(&resp).unwrap();
+        assert!(serialized.get("status").is_none());
     }
 
     #[test]
@@ -386,7 +394,7 @@ mod tests {
             NetworkFetchResponse::Err { ok: false, kind: FetchErrorKind::IntegrityMismatch, .. }
         ));
 
-        // 404 maps strictly to not-found.
+        // 404 maps strictly to not-found and forwards HTTP status.
         let (url, server) = serve_once("404 Not Found", "text/plain", b"missing");
         let missing = net.fetch_with_policy(
             false,
@@ -394,7 +402,25 @@ mod tests {
             NetworkFetchRequest { url, integrity: None, accept: None, purpose: "manifest".into() },
         );
         server.join().unwrap();
-        assert!(matches!(missing, NetworkFetchResponse::Err { ok: false, kind: FetchErrorKind::NotFound, .. }));
+        assert!(matches!(
+            missing,
+            NetworkFetchResponse::Err { ok: false, kind: FetchErrorKind::NotFound, status: Some(404), .. }
+        ));
+
+        // 502 maps to fetch-failed and preserves status in serialized IPC JSON.
+        let (url, server) = serve_once("502 Bad Gateway", "text/plain", b"bad gateway");
+        let gateway = net.fetch_with_policy(
+            false,
+            true,
+            NetworkFetchRequest { url, integrity: None, accept: None, purpose: "file".into() },
+        );
+        server.join().unwrap();
+        assert!(matches!(
+            gateway,
+            NetworkFetchResponse::Err { ok: false, kind: FetchErrorKind::FetchFailed, status: Some(502), .. }
+        ));
+        let gateway_json = serde_json::to_value(&gateway).unwrap();
+        assert_eq!(gateway_json.get("status").and_then(|v| v.as_u64()), Some(502));
 
         // Clearing the session grant immediately denies again.
         net.clear_session();
