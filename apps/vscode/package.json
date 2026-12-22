@@ -3,7 +3,7 @@
   "displayName": "%viewer.displayName%",
   "description": "%description%",
   "publisher": "rich-netlist",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "license": "MIT AND OFL-1.1",
   "homepage": "https://github.com/rich-netlist/rnl",
   "repository": {
