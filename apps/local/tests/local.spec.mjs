@@ -1509,7 +1509,7 @@ test("a positional Format 3 manifest grants no enclosing folder before or after 
   expect((await read("outside.inc")).status()).toBe(403);
   expect((await read("entry.sp")).status()).toBe(403);
   const result = await request.post(base + "/api/library", { headers, data: { path: pagePath(path) } });
-  expect(await result.json()).toEqual({ library: { text, packages: [] } });
+  expect(await result.json()).toEqual({ library: { text, packages: [] }, allowed: [] });
   expect((await read("entry.sp")).status()).toBe(200);
   expect((await read("outside.inc")).status()).toBe(403);
 });
