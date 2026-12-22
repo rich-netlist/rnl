@@ -1874,19 +1874,55 @@ test("panel sidebar toolbar provides all 8 base buttons + comment/sync controls 
       color: getComputedStyle(el).color,
     }))).toEqual({ bg: "rgb(44, 63, 88)", color: "rgb(143, 180, 230)" });
 
-    // At 320px height (inside the <= 390px breakpoint), the 11-button toolbar switches horizontally so #panel-sync-button is never clipped.
+    // At 420x320 (<= 390px breakpoint), all 11 buttons stay inside #canvas and the sync popover opens downward with full height.
     await page.setViewportSize({ width: 420, height: 320 });
     expect(await page.locator(".minimal-toolbar").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
     expect(await page.locator(".minimal-toolbar > .toolbar-sep").first().evaluate((el) => ({
       width: getComputedStyle(el).width,
       height: getComputedStyle(el).height,
     }))).toEqual({ width: "1px", height: "18px" });
-    const canvasBox = await page.locator("#canvas").boundingBox();
+    const assertAllToolbarButtonsInside = async () => {
+      const canvasBox = await page.locator("#canvas").boundingBox();
+      const boxes = await page.locator(".minimal-toolbar > button, .minimal-toolbar > div > button").evaluateAll((bs) =>
+        bs.map((b) => {
+          const r = b.getBoundingClientRect();
+          return { id: b.id, x: r.x, y: r.y, right: r.right, bottom: r.bottom };
+        }),
+      );
+      expect(boxes).toHaveLength(11);
+      for (const box of boxes) {
+        expect(box.x, box.id).toBeGreaterThanOrEqual(canvasBox.x - 0.5);
+        expect(box.y, box.id).toBeGreaterThanOrEqual(canvasBox.y - 0.5);
+        expect(box.right, box.id).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 0.5);
+        expect(box.bottom, box.id).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 0.5);
+      }
+      return canvasBox;
+    };
+    const canvasBox420 = await assertAllToolbarButtonsInside();
+    await page.locator("#panel-sync-button").click();
+    await expect(page.locator("#panel-sync-popover")).toBeVisible();
     const shortSyncBox = await page.locator("#panel-sync-button").boundingBox();
-    expect(shortSyncBox.x).toBeGreaterThanOrEqual(canvasBox.x);
-    expect(shortSyncBox.y).toBeGreaterThanOrEqual(canvasBox.y);
-    expect(shortSyncBox.x + shortSyncBox.width).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 0.5);
-    expect(shortSyncBox.y + shortSyncBox.height).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 0.5);
+    const shortPopBox = await page.locator("#panel-sync-popover").boundingBox();
+    const popLayout = await page.locator("#panel-sync-popover").evaluate((el) => ({
+      hasStyleMap: typeof el.computedStyleMap === "function",
+      bottom: el.computedStyleMap ? el.computedStyleMap().get("bottom")?.toString() : null,
+      usedBottom: getComputedStyle(el).bottom,
+      overflows: el.scrollHeight > el.clientHeight + 1,
+    }));
+    expect(popLayout.usedBottom).not.toBe("0px");
+    if (popLayout.hasStyleMap) expect(popLayout.bottom).toBe("auto");
+    expect(popLayout.overflows).toBe(false);
+    expect(shortPopBox.height).toBeGreaterThan(60);
+    expect(shortPopBox.y).toBeGreaterThanOrEqual(shortSyncBox.y + shortSyncBox.height - 0.5);
+    expect(shortPopBox.x).toBeGreaterThanOrEqual(canvasBox420.x - 0.5);
+    expect(shortPopBox.x + shortPopBox.width).toBeLessThanOrEqual(canvasBox420.x + canvasBox420.width + 0.5);
+    expect(shortPopBox.y + shortPopBox.height).toBeLessThanOrEqual(canvasBox420.y + canvasBox420.height + 0.5);
+    await page.locator("#panel-sync-button").click();
+    await expect(page.locator("#panel-sync-popover")).toBeHidden();
+
+    // At 320x380 (narrow and short), the toolbar wraps right-aligned so every button from #minimal-fit to #panel-sync-button fits inside #canvas.
+    await page.setViewportSize({ width: 320, height: 380 });
+    await assertAllToolbarButtonsInside();
   } finally {
     await bridge.stop();
   }

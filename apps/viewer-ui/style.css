@@ -2433,11 +2433,15 @@ body.viewer-minimal:not(.embed) > .statusbar {
 .viewer-minimal #solve-status { order: -1; margin-right: auto; pointer-events: auto; }
 
 @media (max-height: 390px) {
-  #app.minimal .canvas-toolbar { flex-direction: row; }
+  #app.minimal .canvas-toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: calc(100% - 16px);
+  }
   #app.minimal .canvas-toolbar .toolbar-sep { width: 1px; height: 18px; margin: 5px 2px; }
   #minimal-path { top: 44px; max-width: calc(100% - 16px); }
   #app.minimal .solve-progress-host { top: 76px; }
-  body.viewer-panel .panel-sync-popover { top: calc(100% + 8px); bottom: auto; right: 0; }
 }
 
 /* Ephemeral sidebar panel viewer (?shell=panel#k=<KEY>). */
@@ -2551,6 +2555,9 @@ body.viewer-panel .panel-sync-popover {
   line-height: 1.4;
 }
 body.viewer-panel[data-background="dark"] .panel-sync-popover { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
+@media (max-height: 390px) {
+  body.viewer-panel .panel-sync-popover { top: calc(100% + 8px); bottom: auto; right: 0; }
+}
 body.viewer-panel .panel-sync-popover[hidden] { display: none; }
 body.viewer-panel .panel-sync-status { margin: 0; font-weight: 600; }
 body.viewer-panel .panel-sync-detail { margin: 4px 0 0; color: var(--muted); word-break: break-word; }
