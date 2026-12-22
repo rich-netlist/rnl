@@ -58,11 +58,17 @@ import { isIsolatedSource, isRemoteSource } from "../network.js";
 /** Whether a workspace path is a file of the machine: rooted, and not one of the page's own virtual places. */
 const onMachine = (path) => typeof path === "string" && path.startsWith("/") && !path.startsWith("/<");
 
-const folderOf = (path) => (path ? path.slice(0, path.lastIndexOf("/")) || "/" : "");
+const folderOf = (path) => {
+  if (!path) return "";
+  const dir = path.slice(0, path.lastIndexOf("/")) || "/";
+  return /^\/[A-Za-z]:$/.test(dir) ? `${dir}/` : dir;
+};
+
+const watchDirOf = (path) => (path ? path.slice(0, path.lastIndexOf("/") + 1) : "");
 
 /**
  * Normalize an absolute directory path for whitelist comparison against `rnl-viewer-serve`'s `Roots::check`:
- * forward slashes, collapsed separators, case-insensitive Windows drive letter, no trailing slash (except `/` or
+ * forward slashes, collapsed separators, case-insensitive Windows paths, no trailing slash (except `/` or
  * `/x:/`), and rejecting relative paths or `.` / `..` segments.
  */
 export function normalizeAllowedDir(raw) {
@@ -72,7 +78,7 @@ export function normalizeAllowedDir(raw) {
   if (!s.startsWith("/")) return null;
   s = s.replace(/\/+/g, "/");
   const drive = /^\/([A-Za-z]):(\/.*)?$/.exec(s);
-  if (drive) s = `/${drive[1].toLowerCase()}:${drive[2] || "/"}`;
+  if (drive) s = `/${drive[1].toLowerCase()}:${(drive[2] || "/").toLowerCase()}`;
   if (s.length > 1 && !/^\/[a-z]:\/$/.test(s)) s = s.replace(/\/+$/, "");
   const parts = s.split("/").filter(Boolean);
   if (parts.includes(".") || parts.includes("..")) return null;
@@ -122,15 +128,19 @@ export async function machineShell(machine) {
   // The paths read from the machine and the canonical names its watcher reports, which may differ for a link or by case.
   const machineFiles = new Map();
   const watchPage = crypto.randomUUID();
+  // Allow one recovery retry on transient watch failure (e.g. startup race) before stopping periodic retries.
+  const MAX_WATCH_RETRIES = 2;
   let allowedDirs = Array.isArray(session?.allowed) ? [...session.allowed] : null;
-  let commentWatch = { folder: null, pending: null, refresh: false, failed: false };
+  let commentWatch = { folder: null, canonical: null, pending: null, refresh: false, failures: 0 };
   let watchingActive = false;
   let pendingWatch = Promise.resolve();
 
   function syncAllowed(res) {
     allowedDirs = Array.isArray(res?.allowed) ? [...res.allowed] : null;
-    if (commentWatch.failed && commentWatch.folder && isAllowedCommentFolder(commentWatch.folder, allowedDirs)) {
-      commentWatch.failed = false;
+    if (commentWatch.failures > 0 && commentWatch.folder
+      && (isAllowedCommentFolder(commentWatch.folder, allowedDirs)
+        || (commentWatch.canonical && isAllowedCommentFolder(commentWatch.canonical, allowedDirs)))) {
+      commentWatch.failures = 0;
     }
     return res;
   }
@@ -141,12 +151,12 @@ export async function machineShell(machine) {
     watch.pending = request;
     const succeeded = () => {
       watch.pending = null;
-      watch.failed = false;
+      watch.failures = 0;
       watchingActive = watch.folder !== null;
     };
     const failed = () => {
       watch.pending = null;
-      watch.failed = true;
+      watch.failures += 1;
     };
     pendingWatch = request.then(succeeded, failed);
     return request;
@@ -594,8 +604,11 @@ export async function machineShell(machine) {
       const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
       if (!physical) return Promise.resolve({ names: [], caseless: false });
       if (!machineFiles.has(physical) && !onMachine(physical)) return shared.commentNames(source, path);
-      const dir = physical.slice(0, physical.lastIndexOf("/")) || "/";
-      if (!isAllowedCommentFolder(dir, allowedDirs)) return Promise.resolve({ names: [], caseless: false });
+      const dir = folderOf(physical);
+      const canonical = machineFiles.get(physical);
+      const allowed = isAllowedCommentFolder(dir, allowedDirs)
+        || (canonical && canonical !== physical && isAllowedCommentFolder(folderOf(canonical), allowedDirs));
+      if (!allowed) return Promise.resolve({ names: [], caseless: false });
       return api(`api/comment-names?${new URLSearchParams({ dir })}`);
     },
     confirmCommentFile: async (source, candidate, netlist, format) => {
@@ -629,7 +642,7 @@ export async function machineShell(machine) {
           answer.commentFilesChanged = true;
         }
         // Restore a retired watch in the background so this poll can deliver its file changes immediately.
-        if (watch.folder && !watch.pending && !watch.failed && answer.watchingCommentFolder === false) {
+        if (watch.folder && !watch.pending && watch.failures < MAX_WATCH_RETRIES && answer.watchingCommentFolder === false) {
           void watchFolder(watch).then(() => { watch.refresh = true; }, () => {});
         }
       }
@@ -642,12 +655,19 @@ export async function machineShell(machine) {
       return { ...answer, changed: [...changed] };
     },
     async watchCommentFolder(path) {
-      const rawFolder = path && machineFiles.has(path) ? path.slice(0, path.lastIndexOf("/") + 1) : null;
-      const folder = rawFolder && isAllowedCommentFolder(rawFolder, allowedDirs) ? rawFolder : null;
-      if (folder === null && !watchingActive && !commentWatch.folder) return;
+      const rawFolder = path && machineFiles.has(path) ? watchDirOf(path) : null;
+      const canonical = rawFolder ? machineFiles.get(path) : null;
+      const canonicalFolder = canonical && canonical !== path ? watchDirOf(canonical) : null;
+      const allowed = rawFolder && (isAllowedCommentFolder(rawFolder, allowedDirs)
+        || (canonicalFolder && isAllowedCommentFolder(canonicalFolder, allowedDirs)));
+      const folder = allowed ? rawFolder : null;
+      if (folder === null && !watchingActive && !commentWatch.pending) {
+        commentWatch = { folder: null, canonical: null, pending: null, refresh: false, failures: 0 };
+        return;
+      }
       if (folder !== commentWatch.folder) {
-        commentWatch = { folder, pending: null, refresh: false, failed: false };
-      } else if (commentWatch.failed) {
+        commentWatch = { folder, canonical: canonicalFolder, pending: null, refresh: false, failures: 0 };
+      } else if (commentWatch.failures >= MAX_WATCH_RETRIES) {
         return;
       }
       await watchFolder(commentWatch);

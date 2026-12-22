@@ -2432,7 +2432,7 @@ body.viewer-minimal:not(.embed) > .statusbar {
 }
 .viewer-minimal #solve-status { order: -1; margin-right: auto; pointer-events: auto; }
 
-@media (max-height: 260px) {
+@media (max-height: 390px) {
   #app.minimal .canvas-toolbar { flex-direction: row; }
   #app.minimal .canvas-toolbar .toolbar-sep { width: 1px; height: 18px; margin: 5px 2px; }
   #minimal-path { top: 44px; max-width: calc(100% - 16px); }
@@ -2488,7 +2488,7 @@ body.viewer-panel .minimal-comment-sep { width: 1px; height: 18px; background: v
 body.viewer-panel .minimal-comment-clear:hover:not(:disabled),
 body.viewer-panel .minimal-comment-clear:focus-visible:not(:disabled) { color: var(--error); }
 body.viewer-panel .minimal-comment-flyout[hidden] { display: none; }
-@media (max-height: 260px) {
+@media (max-height: 390px) {
   body.viewer-panel .minimal-comment-flyout { top: calc(100% + 4px); right: 0; }
   body.viewer-panel :is(.sketch-toolbar, .comment-tool-hint) { top: auto; bottom: 8px; }
 }

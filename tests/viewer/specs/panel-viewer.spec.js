@@ -1036,7 +1036,7 @@ test("expands comment mark tools horizontally, handles shortcuts and collapse, a
     await expect(flyout).toBeHidden();
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
 
-    // Under max-height: 260px the toolbar is horizontal and the flyout opens downward without overlap.
+    // Under max-height: 390px the toolbar is horizontal and the flyout opens downward without overlap.
     await page.setViewportSize({ width: 520, height: 240 });
     await trigger.click();
     await expect(flyout).toBeVisible();
@@ -1873,6 +1873,20 @@ test("panel sidebar toolbar provides all 8 base buttons + comment/sync controls 
       bg: getComputedStyle(el).backgroundColor,
       color: getComputedStyle(el).color,
     }))).toEqual({ bg: "rgb(44, 63, 88)", color: "rgb(143, 180, 230)" });
+
+    // At 320px height (inside the <= 390px breakpoint), the 11-button toolbar switches horizontally so #panel-sync-button is never clipped.
+    await page.setViewportSize({ width: 420, height: 320 });
+    expect(await page.locator(".minimal-toolbar").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
+    expect(await page.locator(".minimal-toolbar > .toolbar-sep").first().evaluate((el) => ({
+      width: getComputedStyle(el).width,
+      height: getComputedStyle(el).height,
+    }))).toEqual({ width: "1px", height: "18px" });
+    const canvasBox = await page.locator("#canvas").boundingBox();
+    const shortSyncBox = await page.locator("#panel-sync-button").boundingBox();
+    expect(shortSyncBox.x).toBeGreaterThanOrEqual(canvasBox.x);
+    expect(shortSyncBox.y).toBeGreaterThanOrEqual(canvasBox.y);
+    expect(shortSyncBox.x + shortSyncBox.width).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 0.5);
+    expect(shortSyncBox.y + shortSyncBox.height).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 0.5);
   } finally {
     await bridge.stop();
   }

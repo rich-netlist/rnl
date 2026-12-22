@@ -154,9 +154,9 @@ test("isOpenManifestName matches Format 2 and Format 3 manifest JSON names witho
   }
 });
 
-test("isAllowedCommentFolder matches Roots::check segment boundaries, Windows drives, hidden subdirs, and fallback", () => {
-  assert.equal(normalizeAllowedDir("/D:/Work/Proj/"), "/d:/Work/Proj");
-  assert.equal(normalizeAllowedDir("D:\\Work\\Proj\\"), "/d:/Work/Proj");
+test("isAllowedCommentFolder matches Roots::check segment boundaries, Windows case folding, hidden subdirs, and fallback", () => {
+  assert.equal(normalizeAllowedDir("/D:/Work/Proj/"), "/d:/work/proj");
+  assert.equal(normalizeAllowedDir("D:\\Work\\Proj\\"), "/d:/work/proj");
   assert.equal(normalizeAllowedDir("/D:"), "/d:/");
   assert.equal(normalizeAllowedDir("/D:/"), "/d:/");
   assert.equal(normalizeAllowedDir("/tmp/a/../b"), null);
@@ -166,10 +166,11 @@ test("isAllowedCommentFolder matches Roots::check segment boundaries, Windows dr
   assert.equal(isAllowedCommentFolder("/anywhere/sub", null), true);
   assert.equal(isAllowedCommentFolder("/D:/work/proj", []), false);
 
-  // Exact match, nested match, and Windows drive-letter case insensitivity.
-  assert.equal(isAllowedCommentFolder("/d:/work/proj", ["/D:/work/proj"]), true);
-  assert.equal(isAllowedCommentFolder("/D:/work/proj/sub/", ["/d:/work/proj"]), true);
+  // Exact match, nested match, and full Windows drive + directory case insensitivity (while Unix keeps case).
+  assert.equal(isAllowedCommentFolder("/d:/Work/PROJ", ["/D:/work/proj"]), true);
+  assert.equal(isAllowedCommentFolder("/D:/WORK/Proj/Sub/", ["/d:/work/proj"]), true);
   assert.equal(isAllowedCommentFolder("/D:", ["/d:/"]), true);
+  assert.equal(isAllowedCommentFolder("/tmp/Proj", ["/tmp/proj"]), false);
 
   // Segment boundary: /proj must not authorize /proj2.
   assert.equal(isAllowedCommentFolder("/D:/work/proj2", ["/D:/work/proj"]), false);
@@ -313,6 +314,30 @@ test("api/path, api/folder, api/allow, and api/project-folder all refresh allowe
   await shell.projectRoot({ path: "/work/archive.zip" }, { files: [] });
   assert.deepEqual(await shell.commentNames(null, "/work/proj/top.sp"), { names: ["x.comment.rnl"], caseless: false });
 
+  // Independently verify api/allow refreshes allowedDirs (via saveSolved folder allow, without calling api/open).
+  await shell.solve({ path: "/work/proj/top.sp" }, {}, {});
+  machine.choose = async () => ({ path: "/work/solved" });
+  apiAllowHandler: {
+    const { machine: mAllow, calls: allowCalls } = makeHarness({
+      session: { initial: [], home: "/work", allowed: [] },
+      apiHandler(route) {
+        if (route === "api/allow") return { ok: true, allowed: ["/work/solved"] };
+        if (route === "api/save-solved") return { to: "/work/solved", written: [], copied: [] };
+        if (route.startsWith("api/comment-names")) return { names: ["solved.comment.rnl"], caseless: false };
+        throw new Error(`Unexpected route: ${route}`);
+      },
+    });
+    const sAllow = await machineShell(mAllow);
+    assert.deepEqual(await sAllow.commentNames(null, "/work/solved/top.sp"), { names: [], caseless: false });
+    await sAllow.solve({ path: "/work/top.sp" }, {}, {});
+    mAllow.choose = async () => ({ path: "/work/solved" });
+    await sAllow.saveSolved("utf8");
+    assert.equal(allowCalls.some((c) => c.route === "api/allow"), true);
+    assert.equal(allowCalls.some((c) => c.route === "api/open"), false);
+    assert.deepEqual(await sAllow.commentNames(null, "/work/solved/top.sp"), { names: ["solved.comment.rnl"], caseless: false });
+    break apiAllowHandler;
+  }
+
   machine.choose = async () => ({ path: "/work/copy/a.sp.comment.rnl" });
   await shell.saveAs(null, { name: "a.sp.comment.rnl", text: "* note\n" }, "utf8", { newOnly: true });
   assert.deepEqual(await shell.commentNames(null, "/work/copy/a.sp"), { names: ["x.comment.rnl"], caseless: false });
@@ -320,9 +345,36 @@ test("api/path, api/folder, api/allow, and api/project-folder all refresh allowe
   assert.equal(calls.filter((c) => c.route.startsWith("api/comment-names")).length, 3);
 });
 
-test("VS Code or legacy servers omitting allowed fall back cleanly, and watch rejection stops the retry storm", async () => {
+test("transient watch rejection recovers on poll, permanent rejection stops after retry cap, and switching to unallowed sends zero cancel", async () => {
+  // 1. Transient first-open watch 403 recovers on the next fileChanges poll (matching local.spec.mjs).
+  let transientCount = 0;
+  const { machine: mTransient, calls: transientCalls } = makeHarness({
+    session: { initial: [], home: "/work", allowed: ["/work"] },
+    apiHandler(route) {
+      if (route === "api/watch-folders") {
+        transientCount += 1;
+        if (transientCount === 1) return Promise.reject(new Error("403 temporary"));
+        return { ok: true };
+      }
+      if (route.startsWith("api/changes")) {
+        return { version: transientCount, changed: [], watchingCommentFolder: transientCount >= 2 };
+      }
+      throw new Error(`Unexpected route: ${route}`);
+    },
+  });
+  const sTransient = await machineShell(mTransient);
+  const tSrc = sTransient.sourceForPath(null, "/work/top.sp");
+  await tSrc.open(false);
+  await assert.rejects(() => sTransient.watchCommentFolder(tSrc.path), /403 temporary/);
+  await sTransient.fileChanges(0);
+  // Let the background watch retry settle; the following poll reports commentFilesChanged: true.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const afterRecovery = await sTransient.fileChanges(1);
+  assert.equal(afterRecovery.commentFilesChanged, true);
+  assert.equal(transientCalls.filter((c) => c.route === "api/watch-folders").length, 2);
+
+  // 2. Permanent 403 on VS Code / legacy host stops at MAX_WATCH_RETRIES (2) and switching to unallowed sends 0 cancel calls.
   const { machine, calls } = makeHarness({
-    // No `allowed` field on session (VS Code host)
     session: { initial: [], home: "/work" },
     apiHandler(route) {
       if (route.startsWith("api/comment-names")) {
@@ -333,6 +385,9 @@ test("VS Code or legacy servers omitting allowed fall back cleanly, and watch re
       }
       if (route.startsWith("api/changes")) {
         return { version: 1, changed: [], watchingCommentFolder: false };
+      }
+      if (route === "api/library") {
+        return { library: { text: '{"format":3}', packages: {} }, allowed: [] };
       }
       throw new Error(`Unexpected route: ${route}`);
     },
@@ -346,12 +401,63 @@ test("VS Code or legacy servers omitting allowed fall back cleanly, and watch re
   const names = await shell.commentNames(src, src.path);
   assert.deepEqual(names, { names: ["top.sp.comment.rnl"], caseless: false });
 
-  // First watch attempt fails with 403; subsequent polls and same-folder re-registrations must not retry.
+  // Attempt 1 fails immediately; poll 1 triggers bounded retry (attempt 2) which also fails; further polls stop.
   await assert.rejects(() => shell.watchCommentFolder(src.path), /403 forbidden/);
   await shell.fileChanges(0);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   await shell.fileChanges(1);
+  await shell.fileChanges(2);
   await shell.watchCommentFolder(src.path);
-  assert.equal(calls.filter((c) => c.route === "api/watch-folders").length, 1);
+  assert.equal(calls.filter((c) => c.route === "api/watch-folders").length, 2);
+
+  // Switching to an unallowed folder after a failed watch (watchingActive === false) must not send { folder: null }.
+  await shell.libraryManifest("/work/f3/top.rnl.json");
+  await shell.watchCommentFolder(null);
+  assert.equal(calls.filter((c) => c.route === "api/watch-folders").length, 2);
+});
+
+test("canonical symlink aliases, Windows directory case, and Windows drive roots work cleanly", async () => {
+  const { machine, calls } = makeHarness({
+    session: { initial: [], home: "/D:/work", allowed: ["/real/sim", "/d:/work/proj", "/D:/"] },
+    fileHandler(path) {
+      const canonical = path === "/link/sim/top.sp" ? "/real/sim/top.sp" : path;
+      return { bytes: new TextEncoder().encode("* test\n.end\n").buffer, path: canonical };
+    },
+    apiHandler(route) {
+      if (route.startsWith("api/comment-names")) {
+        return { names: ["found.comment.rnl"], caseless: true };
+      }
+      if (route === "api/watch-folders") {
+        return { ok: true };
+      }
+      throw new Error(`Unexpected route: ${route}`);
+    },
+  });
+
+  const shell = await machineShell(machine);
+
+  // 1. Symlinked directory whose canonical path is in allowedDirs passes both commentNames and watchCommentFolder.
+  const linked = shell.sourceForPath(null, "/link/sim/top.sp");
+  await linked.open(false);
+  assert.deepEqual(await shell.commentNames(linked, linked.path), { names: ["found.comment.rnl"], caseless: true });
+  await shell.watchCommentFolder(linked.path);
+
+  // 2. Windows directory casing mismatch passes whitelist while sending original real dir/folder to host.
+  const winMixed = shell.sourceForPath(null, "/D:/Work/Proj/top.sp");
+  await winMixed.open(false);
+  assert.deepEqual(await shell.commentNames(winMixed, winMixed.path), { names: ["found.comment.rnl"], caseless: true });
+  await shell.watchCommentFolder(winMixed.path);
+
+  // 3. Windows drive root `/D:/top.sp` sends `dir=/D:/` (never relative `/D:`) to api/comment-names.
+  const winRoot = shell.sourceForPath(null, "/D:/top.sp");
+  await winRoot.open(false);
+  assert.deepEqual(await shell.commentNames(winRoot, winRoot.path), { names: ["found.comment.rnl"], caseless: true });
+  await shell.watchCommentFolder(winRoot.path);
+
+  const commentRoutes = calls.filter((c) => c.route.startsWith("api/comment-names")).map((c) => new URLSearchParams(c.route.split("?")[1]).get("dir"));
+  assert.deepEqual(commentRoutes, ["/link/sim", "/D:/Work/Proj", "/D:/"]);
+  const watchFolders = calls.filter((c) => c.route === "api/watch-folders").map((c) => c.request.body.folder);
+  assert.deepEqual(watchFolders, ["/link/sim/", "/D:/Work/Proj/", "/D:/"]);
 });
 
 test("older servers that return allowed on session but omit it on mutating routes drop back to fallback mode", async () => {
