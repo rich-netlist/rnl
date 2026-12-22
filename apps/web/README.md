@@ -217,7 +217,7 @@ The page keeps the browser baseline of decision 0008: Chromium 109, the last Chr
 Embed the canvas with `viewer/?embed=1`. Pan, zoom, double-click a subcircuit to enter it, and use
 Backspace or the floating hierarchy path to return. Keys act only while the iframe has focus.
 The canvas fills the iframe and preserves its centre when resized. A floating toolbar fits,
-zooms in, zooms out and switches the background between white and black (the `background` setting, kept in memory only); labels follow the browser's language when the project offers it, else English. Errors appear
+zooms in, zooms out, toggles the grid, switches the background between white and black, and toggles usages, group frames and current directions (kept in memory only); labels follow the browser's language when the project offers it, else English. Errors appear
 on the canvas rather than in a dialog. Embedded preferences neither read nor write localStorage
 or native settings. The ordinary web viewer and desktop viewer keep their usual behaviour.
 
@@ -407,9 +407,9 @@ The error includes the request ID only when it is valid. A command sent while an
 
 - **Complete Viewer.** Use the current Viewer commands available to an agent that take no
   local path. **Download File** (`save`) returns `refused` over this channel.
-- **Embedded Viewer.** Use `fit`, `zoom-in`, `zoom-out`, `descend` and `ascend`.
-  `descend-new-window` returns `refused`. Other IDs return `not-found`. Use the
-  existing `display` message for temporary display settings.
+- **Embedded Viewer.** Use `fit`, `zoom-in`, `zoom-out`, `toggle-grid`, `toggle-usages`,
+  `toggle-currents`, `descend` and `ascend`. `descend-new-window` returns `refused`. Other IDs
+  return `not-found`. Use the existing `display` message for temporary display settings.
 
 Clients can continue sending the version 1 `open`, `fit`, `level` and `display`
 messages documented above.

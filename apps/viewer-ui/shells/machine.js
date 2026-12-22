@@ -61,6 +61,46 @@ const onMachine = (path) => typeof path === "string" && path.startsWith("/") && 
 const folderOf = (path) => (path ? path.slice(0, path.lastIndexOf("/")) || "/" : "");
 
 /**
+ * Normalize an absolute directory path for whitelist comparison against `rnl-viewer-serve`'s `Roots::check`:
+ * forward slashes, collapsed separators, case-insensitive Windows drive letter, no trailing slash (except `/` or
+ * `/x:/`), and rejecting relative paths or `.` / `..` segments.
+ */
+export function normalizeAllowedDir(raw) {
+  if (typeof raw !== "string" || !raw) return null;
+  let s = raw.replace(/\\/g, "/");
+  if (/^[A-Za-z]:(\/|$)/.test(s)) s = `/${s}`;
+  if (!s.startsWith("/")) return null;
+  s = s.replace(/\/+/g, "/");
+  const drive = /^\/([A-Za-z]):(\/.*)?$/.exec(s);
+  if (drive) s = `/${drive[1].toLowerCase()}:${drive[2] || "/"}`;
+  if (s.length > 1 && !/^\/[a-z]:\/$/.test(s)) s = s.replace(/\/+$/, "");
+  const parts = s.split("/").filter(Boolean);
+  if (parts.includes(".") || parts.includes("..")) return null;
+  return s;
+}
+
+/**
+ * Whether `dir` falls under a known allowed root without traversing hidden segments below that root.
+ * When `allowedDirs` is `null` (hosts such as VS Code or older servers that do not report `allowed`),
+ * returns `true` so callers gracefully fall back to the host's own authorization check.
+ */
+export function isAllowedCommentFolder(dir, allowedDirs) {
+  if (allowedDirs === null) return true;
+  const target = normalizeAllowedDir(dir);
+  if (!target) return false;
+  for (const rawRoot of allowedDirs) {
+    const root = normalizeAllowedDir(rawRoot);
+    if (!root) continue;
+    if (target === root) return true;
+    const prefix = root.endsWith("/") ? root : `${root}/`;
+    if (!target.startsWith(prefix)) continue;
+    const below = target.slice(prefix.length).split("/").filter(Boolean);
+    if (!below.some((seg) => seg.startsWith("."))) return true;
+  }
+  return false;
+}
+
+/**
  * The shell of a page whose files are those of the machine of the program that `machine` reaches.
  *
  * @param {Machine} machine
@@ -82,15 +122,33 @@ export async function machineShell(machine) {
   // The paths read from the machine and the canonical names its watcher reports, which may differ for a link or by case.
   const machineFiles = new Map();
   const watchPage = crypto.randomUUID();
-  let commentWatch = { folder: null, pending: null, refresh: false };
+  let allowedDirs = Array.isArray(session?.allowed) ? [...session.allowed] : null;
+  let commentWatch = { folder: null, pending: null, refresh: false, failed: false };
+  let watchingActive = false;
   let pendingWatch = Promise.resolve();
+
+  function syncAllowed(res) {
+    allowedDirs = Array.isArray(res?.allowed) ? [...res.allowed] : null;
+    if (commentWatch.failed && commentWatch.folder && isAllowedCommentFolder(commentWatch.folder, allowedDirs)) {
+      commentWatch.failed = false;
+    }
+    return res;
+  }
 
   function watchFolder(watch) {
     if (watch.pending) return watch.pending;
     const request = pendingWatch.then(() => api("api/watch-folders", { method: "POST", body: { page: watchPage, folder: watch.folder } }));
     watch.pending = request;
-    const finished = () => { watch.pending = null; };
-    pendingWatch = request.then(finished, finished);
+    const succeeded = () => {
+      watch.pending = null;
+      watch.failed = false;
+      watchingActive = watch.folder !== null;
+    };
+    const failed = () => {
+      watch.pending = null;
+      watch.failed = true;
+    };
+    pendingWatch = request.then(succeeded, failed);
     return request;
   }
 
@@ -207,7 +265,7 @@ export async function machineShell(machine) {
   async function openLibraryAt(path) {
     let library;
     try {
-      ({ library } = await api("api/library", { method: "POST", body: { path } }));
+      ({ library } = syncAllowed(await api("api/library", { method: "POST", body: { path } })));
     } catch (error) {
       error.refused = true;
       throw error;
@@ -283,7 +341,7 @@ export async function machineShell(machine) {
         chosenLibraries.set(chosen.path, library);
         return machineSource(chosen.path);
       }
-      await api("api/open", { method: "POST", body: { path: chosen.path } });
+      syncAllowed(await api("api/open", { method: "POST", body: { path: chosen.path } }));
       return machineSource(chosen.path);
     },
     /**
@@ -325,11 +383,11 @@ export async function machineShell(machine) {
       });
       if (!chosen) return [];
       if (kind === "file") {
-        if (!choice.active) await api("api/open", { method: "POST", body: { path: chosen.path } });
+        if (!choice.active) syncAllowed(await api("api/open", { method: "POST", body: { path: chosen.path } }));
         return [web.poolItem(machineSource(chosen.path))];
       }
       // the program allows the folder and lists it as the desktop's Include Folder does (rnl_files::walk), by the core's suffixes
-      const listed = await api("api/folder", { method: "POST", body: { dir: chosen.path } });
+      const listed = syncAllowed(await api("api/folder", { method: "POST", body: { dir: chosen.path } }));
       // (a folder with more files than are listed is included in part: said, as every shell says it)
       sayListedInPart(listed);
       return listed.files.map((path) => web.poolItem(machineSource(path)));
@@ -387,7 +445,7 @@ export async function machineShell(machine) {
       };
       const chosen = await (newOnly ? machine.choose({ ...options, remember, purpose: "comment-copy" }) : choose(options));
       if (!chosen) return null;
-      if (newOnly && !session.nativeSaveTarget) await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } });
+      if (newOnly && !session.nativeSaveTarget) syncAllowed(await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } }));
       const baseSource = source?.diskPath || source?.path;
       const body = { source: onMachine(baseSource) ? baseSource : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve",
         ...(newOnly ? { newOnly: true } : {}) };
@@ -400,7 +458,7 @@ export async function machineShell(machine) {
         written = await api("api/save-as", { method: "POST", body: { ...body, overwrite: true } });
       }
       // (an agent writes below a folder allowed already, which the program looks at)
-      if (newOnly || !choice.active) await api("api/open", { method: "POST", body: { path: written.path } });
+      if (newOnly || !choice.active) syncAllowed(await api("api/open", { method: "POST", body: { path: written.path } }));
       return machineSource(written.path);
     },
     /** Add PATH: a folder of the machine of the program, chosen as Include Folder's is. */
@@ -412,7 +470,8 @@ export async function machineShell(machine) {
      * The packages and netlists of a PATH folder, as lookup finds them there, and with `subfolders` those of the folders
      * below it: the program lists a folder only when the settings have it as PATH (and with its sub-folders, for those).
      */
-    pathPackages: (dir, subfolders = false) => api(`api/path?${new URLSearchParams({ dir, ...(subfolders ? { subfolders: "1" } : {}) })}`),
+    pathPackages: async (dir, subfolders = false) =>
+      syncAllowed(await api(`api/path?${new URLSearchParams({ dir, ...(subfolders ? { subfolders: "1" } : {}) })}`)),
     /** The public packages bundled beside the program, which the Library lists and Help › Public Packages says, as the desktop's. */
     bundledPackages: publicPackages,
     /** The bytes of a file of the machine, such as a PATH file that Save Project holds (project.js). */
@@ -431,7 +490,7 @@ export async function machineShell(machine) {
     async pickProject() {
       const chosen = await choose({ kind: "file", start: folderOf(lastProject) || lastDir, title: m("Open Project") });
       if (!chosen) return null;
-      const { path } = await api("api/open", { method: "POST", body: { path: chosen.path } });
+      const { path } = syncAllowed(await api("api/open", { method: "POST", body: { path: chosen.path } }));
       return { name: path.split("/").pop(), path, bytes: await fileBytes(path) };
     },
     /** The folder to open a project in, which the user chooses; files of the project already there are replaced only when the user says. */
@@ -439,7 +498,7 @@ export async function machineShell(machine) {
       extraction = null;
       const chosen = await choose({ kind: "folder", start: folderOf(picked.path) || lastDir, title: m("Choose the folder to open the project in"), action: tr("Choose"), purpose: "open-project" });
       if (!chosen) return null;
-      const { dir, project } = await api("api/project-folder", { method: "POST", body: { dir: chosen.path } });
+      const { dir, project } = syncAllowed(await api("api/project-folder", { method: "POST", body: { dir: chosen.path } }));
       const manifestPaths = Array.isArray(extractPaths)
         ? extractPaths
         : Array.isArray(manifest.files)
@@ -502,7 +561,7 @@ export async function machineShell(machine) {
         : await choose({ kind: "folder", start, title: m("Save the Solved Files Into a Folder"), action: tr("Choose"), purpose });
       if (!chosen) return null;
       // (a folder chosen is allowed as one included is: the copy is written into it)
-      if (!oneFile && !snapshot) await api("api/allow", { method: "POST", body: { dir: chosen.path } });
+      if (!oneFile && !snapshot) syncAllowed(await api("api/allow", { method: "POST", body: { dir: chosen.path } }));
       const body = { to: chosen.path, encoding: encoding ?? "preserve" };
       if (solveId) body.solve_id = solveId;
       if (snapshot) {
@@ -534,9 +593,10 @@ export async function machineShell(machine) {
     commentNames: (source, path) => {
       const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
       if (!physical) return Promise.resolve({ names: [], caseless: false });
-      return (machineFiles.has(physical) || onMachine(physical))
-        ? api(`api/comment-names?${new URLSearchParams({ dir: physical.slice(0, physical.lastIndexOf("/")) || "/" })}`)
-        : shared.commentNames(source, path);
+      if (!machineFiles.has(physical) && !onMachine(physical)) return shared.commentNames(source, path);
+      const dir = physical.slice(0, physical.lastIndexOf("/")) || "/";
+      if (!isAllowedCommentFolder(dir, allowedDirs)) return Promise.resolve({ names: [], caseless: false });
+      return api(`api/comment-names?${new URLSearchParams({ dir })}`);
     },
     confirmCommentFile: async (source, candidate, netlist, format) => {
       const physicalNetlist = source?.physicalPathOf ? source.physicalPathOf(netlist) : netlist;
@@ -569,7 +629,7 @@ export async function machineShell(machine) {
           answer.commentFilesChanged = true;
         }
         // Restore a retired watch in the background so this poll can deliver its file changes immediately.
-        if (watch.folder && !watch.pending && answer.watchingCommentFolder === false) {
+        if (watch.folder && !watch.pending && !watch.failed && answer.watchingCommentFolder === false) {
           void watchFolder(watch).then(() => { watch.refresh = true; }, () => {});
         }
       }
@@ -582,8 +642,14 @@ export async function machineShell(machine) {
       return { ...answer, changed: [...changed] };
     },
     async watchCommentFolder(path) {
-      const folder = machineFiles.has(path) ? path.slice(0, path.lastIndexOf("/") + 1) : null;
-      if (folder !== commentWatch.folder) commentWatch = { folder, pending: null, refresh: false };
+      const rawFolder = path && machineFiles.has(path) ? path.slice(0, path.lastIndexOf("/") + 1) : null;
+      const folder = rawFolder && isAllowedCommentFolder(rawFolder, allowedDirs) ? rawFolder : null;
+      if (folder === null && !watchingActive && !commentWatch.folder) return;
+      if (folder !== commentWatch.folder) {
+        commentWatch = { folder, pending: null, refresh: false, failed: false };
+      } else if (commentWatch.failed) {
+        return;
+      }
       await watchFolder(commentWatch);
     },
     /** A format chosen for a file of the machine is kept for the next start, as the desktop keeps it. */

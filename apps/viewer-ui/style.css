@@ -989,7 +989,7 @@ body[data-background="dark"] .canvas {
 .canvas-toolbar button { width: 28px; height: 28px; padding: 5px; cursor: pointer; }
 .canvas-toolbar button:disabled { opacity: 0.4; cursor: default; }
 .canvas-toolbar svg { width: 16px; height: 16px; display: block; }
-.canvas-toolbar button:hover:not(:disabled), .canvas-path button:hover { background: var(--hover); }
+.canvas-toolbar button:hover:not(:disabled):not([aria-pressed="true"]), .canvas-path button:hover { background: var(--hover); }
 .canvas-toolbar button[aria-pressed="true"] {
   color: var(--accent);
   background: var(--active);
@@ -2434,12 +2434,23 @@ body.viewer-minimal:not(.embed) > .statusbar {
 
 @media (max-height: 260px) {
   #app.minimal .canvas-toolbar { flex-direction: row; }
+  #app.minimal .canvas-toolbar .toolbar-sep { width: 1px; height: 18px; margin: 5px 2px; }
   #minimal-path { top: 44px; max-width: calc(100% - 16px); }
   #app.minimal .solve-progress-host { top: 76px; }
   body.viewer-panel .panel-sync-popover { top: calc(100% + 8px); bottom: auto; right: 0; }
 }
 
 /* Ephemeral sidebar panel viewer (?shell=panel#k=<KEY>). */
+body.viewer-panel :is(.canvas-toolbar, .canvas-path) {
+  --panel: var(--light-panel);
+  --tab: #ffffff;
+  --hover: var(--light-hover);
+  --line: var(--light-line);
+  --fg: var(--light-fg);
+  --muted: var(--light-muted);
+  --accent: #14345c;
+  --active: #e3edf8;
+}
 body.viewer-panel[data-background="dark"] :is(.canvas-toolbar, .canvas-path) {
   --panel: #23252c;
   --tab: #2c2f38;
@@ -2447,6 +2458,8 @@ body.viewer-panel[data-background="dark"] :is(.canvas-toolbar, .canvas-path) {
   --line: rgba(255, 255, 255, 0.15);
   --fg: #e9ecef;
   --muted: #a6abb8;
+  --accent: #8fb4e6;
+  --active: #2c3f58;
 }
 body.viewer-panel[data-background="dark"] .empty { color: #a6abb8; }
 body.viewer-panel .canvas-toolbar > button:disabled,

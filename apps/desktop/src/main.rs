@@ -112,12 +112,12 @@ static NETLISTS: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(rnl_v
 fn open_extensions() -> Vec<&'static str> {
     let mut supported = NETLISTS.to_vec();
     // The Windows backend of rfd 0.16 prefixes each extension with "*." and joins them
-    // with semicolons for IFileDialog. Append the two literal names to that last pattern.
+    // with semicolons for IFileDialog. Append the literal names to that last pattern.
     // Other backends take extensions only. All files and Open Library Folder still work there.
     #[cfg(windows)]
-    supported.push("rnl.lib.json;rnl.lib.json;rnl-library.json");
+    supported.extend(["rnl.json", "rnl.lib.json;rnl.lib.json;rnl-library.json;rnl.json"]);
     #[cfg(not(windows))]
-    supported.push("rnl.lib.json");
+    supported.extend(["rnl.json", "rnl.lib.json"]);
     supported
 }
 
@@ -571,10 +571,10 @@ mod tests {
         #[cfg(windows)]
         {
             let patterns = extra.iter().map(|s| format!("*.{s}")).collect::<Vec<_>>().join(";");
-            assert_eq!(patterns, "*.rnl.lib.json;rnl.lib.json;rnl-library.json");
+            assert_eq!(patterns, "*.rnl.json;*.rnl.lib.json;rnl.lib.json;rnl-library.json;rnl.json");
         }
         #[cfg(not(windows))]
-        assert_eq!(extra, ["rnl.lib.json"]);
+        assert_eq!(extra, ["rnl.json", "rnl.lib.json"]);
         assert!(!super::NETLISTS.contains(&"json"));
         assert!(!rnl_view::is_listed("settings.json"));
     }

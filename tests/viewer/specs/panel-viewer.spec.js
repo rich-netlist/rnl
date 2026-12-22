@@ -3,7 +3,7 @@
 // (/panel/job and /panel/result) that can stop and restart on the same loopback port.
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import http from "node:http";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -290,6 +290,20 @@ test("preserves #k=, authenticates via HMAC without sending raw key, locks minim
     await expect(page.locator("#sidebar")).toBeHidden();
     await expect(page.locator("#minimal-full")).toHaveCount(0);
     await expect(page.locator("#minimal-solve")).toHaveCount(0);
+    expect(await page.locator(".minimal-toolbar > button, .minimal-toolbar > div > button").evaluateAll((bs) => bs.map((b) => b.id))).toEqual([
+      "minimal-fit",
+      "minimal-zoom-in",
+      "minimal-zoom-out",
+      "minimal-grid",
+      "minimal-background",
+      "minimal-usages",
+      "minimal-groups",
+      "minimal-currents",
+      "minimal-comment-pen",
+      "minimal-comment-tools",
+      "panel-sync-button",
+    ]);
+    await expect(page.locator(".minimal-toolbar > .toolbar-sep")).toHaveCount(2);
     await expect(page.locator("#minimal-comment-pen")).toBeVisible();
     await expect(page.locator("#minimal-comment-pen")).toBeDisabled();
     await expect(page.locator("#minimal-comment-eraser")).toHaveCount(0);
@@ -1776,6 +1790,89 @@ test("a panel manifest still writes a sidecar after redirect and removal rebuild
     await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
     const pull = await bridge.enqueue({ op: "pull", keep: true });
     expect(pull.result.files).toMatchObject([{ path: entry + ".comment.rnl", created: true, text: expect.stringContaining("@LINE") }]);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("panel sidebar toolbar provides all 8 base buttons + comment/sync controls without clipping flyouts or bleeding OS theme", async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 420, height: 700 });
+  const bridge = await startMockBridge();
+  const otaText = readFileSync(resolve(root, "tests/viewer/inputs/ota-groups.sp"), "utf8");
+  try {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/ota-groups.sp",
+      commentFile: "/work/ota-groups.sp.comment.rnl",
+      files: [{ path: "/work/ota-groups.sp", text: otaText, encoding: "utf-8", baseHash: sha256(otaText) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    // Never clip popovers/flyouts with overflow-y: auto on the panel toolbar.
+    const overflowY = await page.locator(".minimal-toolbar").evaluate((el) => getComputedStyle(el).overflowY);
+    expect(overflowY).toBe("visible");
+
+    // Light canvas under dark OS uses light active highlight (#e3edf8 / #14345c) on base toggles.
+    const gridBtn = page.locator("#minimal-grid");
+    const groupsBtn = page.locator("#minimal-groups");
+    await gridBtn.click();
+    await expect(gridBtn).toHaveAttribute("aria-pressed", "true");
+    expect(await gridBtn.evaluate((el) => ({
+      bg: getComputedStyle(el).backgroundColor,
+      color: getComputedStyle(el).color,
+    }))).toEqual({ bg: "rgb(227, 237, 248)", color: "rgb(20, 52, 92)" });
+
+    // #minimal-groups draws real @GROUP frames on canvas.
+    await groupsBtn.click();
+    await expect(groupsBtn).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => page.locator("#canvas .usage-frame").count()).toBeGreaterThan(0);
+
+    // Comment flyout and sync popover open cleanly to the left of the toolbar without clipping.
+    await page.locator("#minimal-comment-tools").click();
+    await expect(page.locator("#minimal-comment-flyout")).toBeVisible();
+    const flyoutBox = await page.locator("#minimal-comment-flyout").boundingBox();
+    const triggerBox = await page.locator("#minimal-comment-tools").boundingBox();
+    expect(flyoutBox.x).toBeGreaterThanOrEqual(0);
+    expect(flyoutBox.x + flyoutBox.width).toBeLessThanOrEqual(triggerBox.x + 1);
+    await page.locator("#minimal-comment-tools").click();
+    await expect(page.locator("#minimal-comment-flyout")).toBeHidden();
+
+    await page.locator("#panel-sync-button").click();
+    await expect(page.locator("#panel-sync-popover")).toBeVisible();
+    const popBox = await page.locator("#panel-sync-popover").boundingBox();
+    const syncBox = await page.locator("#panel-sync-button").boundingBox();
+    expect(popBox.x).toBeGreaterThanOrEqual(0);
+    expect(popBox.x + popBox.width).toBeLessThanOrEqual(syncBox.x + 1);
+    await page.locator("#panel-sync-button").click();
+    await expect(page.locator("#panel-sync-popover")).toBeHidden();
+
+    // Comment pen keeps its solid-fill pressed state when active.
+    await page.locator("#minimal-comment-pen").click();
+    await expect(page.locator("#minimal-comment-pen")).toHaveAttribute("aria-pressed", "true");
+    expect(await page.locator("#minimal-comment-pen").evaluate((el) => ({
+      bg: getComputedStyle(el).backgroundColor,
+      color: getComputedStyle(el).color,
+    }))).toEqual({ bg: "rgb(20, 52, 92)", color: "rgb(255, 255, 255)" });
+    await page.locator('#sketch-toolbar [data-sketch-action="cancel"]').click();
+
+    // Capture review screenshot if requested.
+    const reviewDir = process.env.RNL_EMBED_REVIEW_DIR;
+    if (reviewDir && browserName === "chromium") {
+      mkdirSync(reviewDir, { recursive: true });
+      await page.screenshot({ path: join(reviewDir, "panel-sidebar.png") });
+    }
+
+    // Dark canvas under light OS uses dark active highlight (#2c3f58 / #8fb4e6).
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.locator("#minimal-background").click();
+    await expect(page.locator("body")).toHaveAttribute("data-background", "dark");
+    expect(await gridBtn.evaluate((el) => ({
+      bg: getComputedStyle(el).backgroundColor,
+      color: getComputedStyle(el).color,
+    }))).toEqual({ bg: "rgb(44, 63, 88)", color: "rgb(143, 180, 230)" });
   } finally {
     await bridge.stop();
   }

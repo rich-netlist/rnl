@@ -238,8 +238,8 @@ for (const name of ['rnl.lib.json', 'devices.rnl.lib.json', 'rnl-library.json'])
       const files = await chooser;
       expect(files.isMultiple()).toBe(true);
       const accepted = await page.locator('#file-input').evaluate((el) => el.accept.split(','));
-      expect(accepted).toEqual(expect.arrayContaining(['.sp', '.scs', '.rnl', '.inc', '.rnl.lib.json']));
-      expect(accepted.filter((type) => type.endsWith('json'))).toEqual(['.rnl.lib.json']);
+      expect(accepted).toEqual(expect.arrayContaining(['.sp', '.scs', '.rnl', '.inc', '.rnl.lib.json', '.rnl.json']));
+      expect(accepted.filter((type) => type.endsWith('json'))).toEqual(['.rnl.lib.json', '.rnl.json']);
       await files.setFiles(path.join(folder, name));
       await expect(page.getByRole('dialog')).toContainText(name);
       await selectFolder(page, page.getByRole('button', { name: 'Choose Folder' }), folder);
@@ -268,8 +268,8 @@ test('Open File already advertises netlist and library suffixes before the WebAs
     const files = await chooser;
     expect(files.isMultiple()).toBe(true);
     const accepted = await page.locator('#file-input').evaluate((el) => el.accept.split(','));
-    expect(accepted).toEqual(expect.arrayContaining(['.sp', '.scs', '.rnl', '.inc', '.rnl.lib.json']));
-    expect(accepted.filter((type) => type.endsWith('json'))).toEqual(['.rnl.lib.json']);
+    expect(accepted).toEqual(expect.arrayContaining(['.sp', '.scs', '.rnl', '.inc', '.rnl.lib.json', '.rnl.json']));
+    expect(accepted.filter((type) => type.endsWith('json'))).toEqual(['.rnl.lib.json', '.rnl.json']);
   } finally {
     releaseWasm();
     await page.unrouteAll({ behavior: 'ignoreErrors' });

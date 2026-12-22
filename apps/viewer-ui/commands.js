@@ -12,7 +12,7 @@ import { inform } from "./dialog.js";
 import { cancelGesture, fit, pan, zoomCenter } from "./drawing.js";
 import { applyChanges, discardChanges, editing, save, saveAs, toggleEdit } from "./editor.js";
 import { duplicateWindow } from "./navigation.js";
-import { gridCommand } from "./grid.js";
+import { gridCommand, gridSettings, setGrid } from "./grid.js";
 import { hoverNamesOn, hoverRolesOn, setHoverNames, setHoverRoles } from "./hover.js";
 import { loadClipboard, pickAndOpen, reload } from "./open.js";
 import { toggleReloadChanged } from "./disk-changes.js";
@@ -35,7 +35,7 @@ import { checkForUpdates } from "./updates.js";
 import { bundledPackagesHelp } from "./bundled-packages.js";
 import { fileAssociations } from "./file-associations.js";
 import { memoryCache } from "./memory-cache.js";
-import { toggleUsages, toggleCurrents } from "./usages.js";
+import { overlayChoices, showOverlays, toggleUsages, toggleCurrents } from "./usages.js";
 import { toggleOrigins } from "./origins.js";
 import { toggleFlylines } from "./flylines.js";
 import { toggleNetLabels } from "./net-labels.js";
@@ -111,7 +111,10 @@ window.addEventListener("language-changed", languageChecks);
 window.addEventListener("network-access-changed", (e) => setCheck("toggle-network-access", e.detail?.enabled === true));
 
 /** The commands that the web shell's canvas-only mode (`shell.embed`) runs: none of the others. */
-export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend-new-window", "ascend"];
+export const EMBED_COMMANDS = [
+  "fit", "zoom-in", "zoom-out", "toggle-grid", "toggle-usages", "toggle-currents",
+  "descend", "descend-new-window", "ascend",
+];
 
 /** The commands allowed in the ephemeral sidebar panel shell (`shell.panel`). */
 export const PANEL_COMMANDS = new Set([
@@ -213,6 +216,7 @@ export function runCommand(id, options = {}) {
     case "theme-dark": return setUiTheme("dark");
     case "netlist-colors": return netlistColors();
     case "toggle-grid":
+      if (shell?.embed) return setGrid({ shown: !gridSettings().shown }, { persist: false });
     case "grid-none":
     case "grid-dots":
     case "grid-lines":
@@ -220,8 +224,10 @@ export function runCommand(id, options = {}) {
     case "grid-settings": return gridCommand(id);
     case "toggle-hover-names": return setHoverNames(!hoverNamesOn());
     case "toggle-hover-roles": return setHoverRoles(!hoverRolesOn());
-    case "toggle-usages": return toggleUsages();
-    case "toggle-currents": return toggleCurrents();
+    case "toggle-usages":
+      return shell?.embed ? showOverlays({ usages: !overlayChoices().usages }) : toggleUsages();
+    case "toggle-currents":
+      return shell?.embed ? showOverlays({ currents: !overlayChoices().currents }) : toggleCurrents();
     case "toggle-origins": return toggleOrigins();
     case "toggle-flylines": return toggleFlylines();
     case "toggle-net-labels": return toggleNetLabels();

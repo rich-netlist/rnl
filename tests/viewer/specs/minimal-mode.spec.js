@@ -21,8 +21,27 @@ test("minimal mode opens from View or M and restores the panel that was shown", 
   await expect(page.locator("#sidebar")).toBeHidden();
   const tools = page.locator(".minimal-toolbar button");
   expect(await tools.evaluateAll((buttons) => buttons.map((button) => button.id))).toEqual([
-    "minimal-fit", "minimal-zoom-in", "minimal-zoom-out", "minimal-background", "minimal-full",
+    "minimal-fit",
+    "minimal-zoom-in",
+    "minimal-zoom-out",
+    "minimal-grid",
+    "minimal-background",
+    "minimal-usages",
+    "minimal-groups",
+    "minimal-currents",
+    "minimal-full",
   ]);
+  await expect(page.locator(".minimal-toolbar .toolbar-sep")).toHaveCount(2);
+
+  // Toggle grid, usages, groups, and current directions directly from the minimal toolbar.
+  for (const id of ["minimal-grid", "minimal-usages", "minimal-groups", "minimal-currents"]) {
+    const btn = page.locator(`#${id}`);
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "true");
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+  }
   const size = await page.locator("#canvas").boundingBox();
   expect(size).toMatchObject({ x: 0, y: 0, ...page.viewportSize() });
   expect(await page.evaluate(() => window.viewer.checked("toggle-minimal"))).toBe(true);
@@ -47,6 +66,7 @@ test("the startup URL selects minimal mode for one page and the background prefe
   await viewer.open("04-hierarchy", { minimal: 1, platform: "desktop" });
   await expect(page.locator("#minimal-full")).toBeVisible();
   await expect(page.locator("#minimal-solve")).toBeVisible();
+  await expect(page.locator(".minimal-toolbar .toolbar-sep")).toHaveCount(2);
   const background = page.locator("#minimal-background");
   await expect(background).toHaveAttribute("aria-pressed", "false");
   await background.click();

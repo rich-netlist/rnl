@@ -13,6 +13,9 @@ export async function listFolder(api, dir) {
   return api(`api/ls?${query}`);
 }
 
+/** Manifest JSON names offered by the Local Open File filter without exposing arbitrary JSON files. */
+export const isOpenManifestName = (name) => /^(rnl-library|(.+\.)?rnl(\.lib)?)\.json$/i.test(name);
+
 const joinPath = (dir, name) => (dir.endsWith("/") ? dir + name : `${dir}/${name}`);
 
 /**
@@ -51,7 +54,7 @@ export async function chooseOnServer(api, { kind = "file", start = "", title, na
     let hidden = false;
     for (const entry of listing.entries) {
       if (entry.dir) items.push({ label: `${entry.name}/`, value: { go: joinPath(dir, entry.name) } });
-      else if (filter && !filter.has(suffix(entry.name)) && !/^(rnl-library|(.+\.)?rnl\.lib)\.json$/i.test(entry.name)) hidden = true;
+      else if (filter && !filter.has(suffix(entry.name)) && !isOpenManifestName(entry.name)) hidden = true;
       else if (kind === "file") items.push({ label: entry.name, value: { file: joinPath(dir, entry.name) } });
     }
     if (hidden) items.push({ label: m("All files"), value: { all: true } });

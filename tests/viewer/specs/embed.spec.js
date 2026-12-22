@@ -152,7 +152,18 @@ test("URL open fills the iframe, hides all chrome and provides working controls"
   await expect(frame.locator("#canvas > svg")).toBeVisible();
   await expect(frame.locator("#embed-path")).toBeHidden();
   expect(await frame.locator("#canvas").boundingBox()).toMatchObject({ width: 900, height: 600 });
-  await expect(frame.locator(".embed-toolbar button")).toHaveCount(4);
+  await expect(frame.locator(".embed-toolbar button")).toHaveCount(8);
+  expect(await frame.locator(".embed-toolbar button").evaluateAll((bs) => bs.map((b) => b.id))).toEqual([
+    "embed-fit",
+    "embed-zoom-in",
+    "embed-zoom-out",
+    "embed-grid",
+    "embed-background",
+    "embed-usages",
+    "embed-groups",
+    "embed-currents",
+  ]);
+  await expect(frame.locator(".embed-toolbar .toolbar-sep")).toHaveCount(1);
   await expect(frame.locator(".minimal-toolbar")).toHaveCount(0);
   const fitted = await width(frame);
   await frame.locator("#embed-zoom-in").click();
@@ -164,7 +175,7 @@ test("URL open fills the iframe, hides all chrome and provides working controls"
   expect(await width(frame)).toBeCloseTo(fitted);
   const button = frame.locator("#embed-fit");
   expect(await button.boundingBox()).toMatchObject({ width: 28, height: 28 });
-  await expect(button).toHaveAttribute("title", "Fit to window");
+  await expect(button).toHaveAttribute("title", "Fit to window (F)");
   const link = new URL(await frame.locator("#embed-open").getAttribute("href"));
   expect(link.searchParams.has("embed")).toBe(false);
   expect(link.searchParams.has("minimal")).toBe(false);
@@ -216,8 +227,8 @@ test("URL preferences are isolated from existing storage and the OS theme", asyn
 test("the background button flips the background, as the setting does, and keeps nothing", async ({ page }) => {
   const frame = await start(page);
   const button = frame.locator("#embed-background");
-  await expect(button).toHaveAttribute("title", "Switch between white and black background");
-  await expect(button).toHaveAttribute("aria-label", "Switch between white and black background");
+  await expect(button).toHaveAttribute("title", "Canvas background");
+  await expect(button).toHaveAttribute("aria-label", "Canvas background");
   await expect(button).toHaveAttribute("aria-pressed", "false");
   // the contrast icon: the circle's outline, and a solid half in the colour of the text
   await expect(button.locator("path")).toHaveCount(2);
@@ -472,10 +483,14 @@ test("Chinese browser language labels controls", async ({ browser }) => {
   await freezeKept(context);
   const page = await context.newPage();
   const frame = await start(page);
-  await expect(frame.locator("#embed-fit")).toHaveAttribute("aria-label", zh("Fit to window"));
+  await expect(frame.locator("#embed-fit")).toHaveAttribute("aria-label", zh("Fit to window (F)"));
   await expect(frame.locator("#embed-zoom-in")).toHaveAttribute("title", zh("Zoom in"));
   await expect(frame.locator("#embed-zoom-out")).toHaveAttribute("title", zh("Zoom out"));
-  await expect(frame.locator("#embed-background")).toHaveAttribute("title", zh("Switch between white and black background"));
+  await expect(frame.locator("#embed-grid")).toHaveAttribute("title", zh("Show grid (G)"));
+  await expect(frame.locator("#embed-background")).toHaveAttribute("title", zh("Canvas background"));
+  await expect(frame.locator("#embed-usages")).toHaveAttribute("title", zh("Show usages (Ctrl+R)"));
+  await expect(frame.locator("#embed-groups")).toHaveAttribute("title", zh("Show group frames"));
+  await expect(frame.locator("#embed-currents")).toHaveAttribute("title", zh("Show current directions (Shift+R)"));
   await context.close();
 });
 
@@ -1046,4 +1061,133 @@ test("embed entry page returns to the top level so the user can open another unc
   await expect(frame.locator("#entry-card")).toBeHidden();
   await expect(frame.locator("#embed-path button")).toHaveText(["top.sp"]);
   await expect(frame.locator("#embed-path span[aria-current='location']")).toHaveText("beta");
+});
+
+const otaGroups = fs.readFileSync(new URL("../inputs/ota-groups.sp", import.meta.url), "utf8");
+
+test("embed 8-button toolbar toggles grid/usages/groups/currents with shortcuts, postMessage sync, OS-isolated active highlight and zero storage", async ({ page, browserName }) => {
+  // Opposite OS color scheme (dark OS vs default light embed) must not bleed into --active / --accent.
+  await page.emulateMedia({ colorScheme: "dark" });
+  const frame = await start(page, {}, {
+    seed: {
+      background: "dark",
+      "grid-shown": true,
+      "usages-shown": true,
+      "groups-shown": true,
+      "currents-shown": true,
+    },
+  });
+  await openUsageCurrent(page);
+
+  const gridBtn = frame.locator("#embed-grid");
+  const bgBtn = frame.locator("#embed-background");
+  const usagesBtn = frame.locator("#embed-usages");
+  const groupsBtn = frame.locator("#embed-groups");
+  const currentsBtn = frame.locator("#embed-currents");
+
+  for (const btn of [gridBtn, bgBtn, usagesBtn, groupsBtn, currentsBtn]) {
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+  }
+
+  // Click grid on light canvas under dark OS -> light active highlight (#e3edf8 / #14345c), then toggle off via G shortcut.
+  await gridBtn.click();
+  await expect(gridBtn).toHaveAttribute("aria-pressed", "true");
+  expect(await frame.evaluate(() => window.viewer.grid.shown)).toBe(true);
+  expect(await gridBtn.evaluate((el) => ({
+    bg: getComputedStyle(el).backgroundColor,
+    color: getComputedStyle(el).color,
+  }))).toEqual({ bg: "rgb(227, 237, 248)", color: "rgb(20, 52, 92)" });
+
+  await frame.locator("#canvas").focus();
+  await page.keyboard.press("g");
+  await expect(gridBtn).toHaveAttribute("aria-pressed", "false");
+  expect(await frame.evaluate(() => window.viewer.grid.shown)).toBe(false);
+
+  // Bidirectional sync with postMessage for grid, usages, and currents.
+  await send(page, { type: "grid", value: "lines" });
+  await expect(gridBtn).toHaveAttribute("aria-pressed", "true");
+  await send(page, { type: "grid", value: "off" });
+  await expect(gridBtn).toHaveAttribute("aria-pressed", "false");
+
+  await usagesBtn.click();
+  await expect(usagesBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(frames(frame).first()).toBeVisible();
+  await frame.locator("#canvas").focus();
+  await page.keyboard.press("Control+r");
+  await expect(usagesBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(frames(frame)).toHaveCount(0);
+  await send(page, { type: "usages", value: true });
+  await expect(usagesBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(frames(frame).first()).toBeVisible();
+
+  await currentsBtn.click();
+  await expect(currentsBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(arrows(frame)).toHaveCount(7);
+  await frame.locator("#canvas").focus();
+  await page.keyboard.press("Shift+R");
+  await expect(currentsBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(arrows(frame)).toHaveCount(0);
+  await send(page, { type: "currents", value: true });
+  await expect(currentsBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(arrows(frame)).toHaveCount(7);
+
+  // Open a circuit with real @GROUP definitions: groups start off despite seeded storage,
+  // and clicking #embed-groups draws/hides real @GROUP frames on canvas.
+  await send(page, { type: "open", name: "ota-groups.sp", text: otaGroups });
+  await waitMessage(page, "loaded", 2);
+  await send(page, { type: "usages", value: false });
+  await expect(usagesBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(groupsBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(frames(frame)).toHaveCount(0);
+
+  await groupsBtn.click();
+  await expect(groupsBtn).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => frames(frame).count()).toBeGreaterThan(0);
+
+  // Switch to dark canvas under light OS -> dark active highlight (#2c3f58 / #8fb4e6).
+  await page.emulateMedia({ colorScheme: "light" });
+  await bgBtn.click();
+  await expect(frame.locator("body")).toHaveAttribute("data-background", "dark");
+  await expect(bgBtn).toHaveAttribute("aria-pressed", "true");
+  await gridBtn.click();
+  await expect(gridBtn).toHaveAttribute("aria-pressed", "true");
+  expect(await gridBtn.evaluate((el) => ({
+    bg: getComputedStyle(el).backgroundColor,
+    color: getComputedStyle(el).color,
+  }))).toEqual({ bg: "rgb(44, 63, 88)", color: "rgb(143, 180, 230)" });
+  await screenshot(page, "embed-dark-active.png", browserName);
+
+  await groupsBtn.click();
+  await expect(groupsBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(frames(frame)).toHaveCount(0);
+
+  // Every toolbar click and shortcut stays strictly ephemeral (zero localStorage reads or writes).
+  expect(await frame.evaluate(() => window.storageCalls)).toEqual([]);
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) === window.storedBefore)).toBe(true);
+});
+
+test("short embeds (<= 180px) lay out all 8 toolbar buttons horizontally with a vertical separator", async ({ page, browserName }) => {
+  const frame = await start(page, { url: rc });
+  await waitMessage(page, "loaded");
+  await page.locator("#viewer").evaluate((el) => {
+    el.style.width = "640px";
+    el.style.height = "160px";
+  });
+  await frame.locator("#canvas").hover({ position: { x: 40, y: 40 } });
+  const bar = frame.locator(".embed-toolbar");
+  await expect.poll(() => bar.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  expect(await bar.evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
+  expect(await bar.locator(".toolbar-sep").evaluate((el) => ({
+    width: getComputedStyle(el).width,
+    height: getComputedStyle(el).height,
+  }))).toEqual({ width: "1px", height: "18px" });
+  const boxes = await bar.locator("button").evaluateAll((bs) => bs.map((b) => {
+    const r = b.getBoundingClientRect();
+    return { id: b.id, top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+  }));
+  expect(boxes).toHaveLength(8);
+  expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+  for (const box of boxes) expect(box).toMatchObject({ width: 28, height: 28 });
+  await screenshot(page, "embed-short-180.png", browserName);
+  expect(await frame.evaluate(() => window.storageCalls)).toEqual([]);
 });
