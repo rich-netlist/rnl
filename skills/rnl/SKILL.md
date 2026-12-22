@@ -7,7 +7,7 @@ compatibility: Reading and writing RNL needs no tools. Checking needs the rnl co
 
 # RNL (Rich Netlist) 0.4
 
-RNL is written in the comments of a SPICE or Spectre netlist. It says how the circuit is drawn as a schematic (which symbols, where things go, how wires run, what the parts mean) while the netlist alone defines the circuit. Simulators ignore the comments, so a netlist with RNL records still simulates as before. This skill covers **RNL 0.4 revision 4** (`spec-0.4-r4`), **Core 0.6.7** and **Viewer 0.6.6**. Keep `@VERSION("0.4")` and standard package version `"0.4"` in the file.
+RNL is written in the comments of a SPICE or Spectre netlist. It says how the circuit is drawn as a schematic (which symbols, where things go, how wires run, what the parts mean) while the netlist alone defines the circuit. Simulators ignore the comments, so a netlist with RNL records still simulates as before. This skill covers **RNL 0.4 revision 4** (`spec-0.4-r4`), **Core 0.7.0** and **Viewer 0.7.0**. Keep `@VERSION("0.4")` and standard package version `"0.4"` in the file.
 
 **For Format 3 inputs**, use Core or Viewer 0.7.0 or later. Keep the [manifest and its entry](references/tools.md#format-3-manifests) together when checking or solving. For a sidebar, [push a local manifest snapshot](references/tools.md#format-3-in-a-panel).
 

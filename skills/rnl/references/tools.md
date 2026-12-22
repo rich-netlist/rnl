@@ -11,7 +11,7 @@ Choose a checker or renderer for validation, and a viewer when the user wants to
 | an agent app with a browser panel | the [Viewer in serve mode](#the-local-viewer-in-an-agents-browser-panel) | the same page in the panel, reading the netlist from disk by its path and drawing it again when it changes |
 | VS Code `1.90.0` or newer (or a compatible editor) | the [VS Code viewer](#the-vs-code-viewer) | the same page beside the netlist editor from the universal VSIX in the `viewer-v*` release |
 
-The CLI and npm package share a `core-vX.Y.Z` release. The language and Viewer have separate versions. For this guide use [Core 0.6.7](https://github.com/rich-netlist/rnl/releases/tag/core-v0.6.7), [Viewer 0.6.6](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.6.6) and [RNL 0.4 revision 4](https://github.com/rich-netlist/rnl/blob/spec-0.4-r4/spec/rnl-0.4.md). Check `rnl --version` and the Viewer's **Help › About RNL Viewer** when comparing results.
+The CLI and npm package share a `core-vX.Y.Z` release. The language and Viewer have separate versions. For this guide use [Core 0.7.0](https://github.com/rich-netlist/rnl/releases/tag/core-v0.7.0), [Viewer 0.7.0](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.7.0) and [RNL 0.4 revision 4](https://github.com/rich-netlist/rnl/blob/spec-0.4-r4/spec/rnl-0.4.md). Check `rnl --version` and the Viewer's **Help › About RNL Viewer** when comparing results.
 
 ## Standard package selection
 
@@ -116,20 +116,20 @@ rnl solve --manifest demo.zip -o solved
 
 ### Download a ready-to-run CLI
 
-These links select Core 0.6.7. Check the archive and the checksum file from the same release. The archives contain the executable, MIT, CC0 and OFL licences
+These links select Core 0.7.0. Check the archive and the checksum file from the same release. The archives contain the executable, MIT, CC0 and OFL licences
 and a font-metrics copyright notice. They need no Rust installation.
 
 | Platform | Archive |
 | --- | --- |
-| Windows x64 | [rnl-x86_64-pc-windows-msvc.zip](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7/rnl-x86_64-pc-windows-msvc.zip) |
-| Linux x86_64, static musl | [rnl-x86_64-unknown-linux-musl.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7/rnl-x86_64-unknown-linux-musl.tar.gz) |
-| macOS Apple Silicon | [rnl-aarch64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7/rnl-aarch64-apple-darwin.tar.gz) |
-| macOS Intel | [rnl-x86_64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7/rnl-x86_64-apple-darwin.tar.gz) |
+| Windows x64 | [rnl-x86_64-pc-windows-msvc.zip](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-pc-windows-msvc.zip) |
+| Linux x86_64, static musl | [rnl-x86_64-unknown-linux-musl.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-unknown-linux-musl.tar.gz) |
+| macOS Apple Silicon | [rnl-aarch64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [rnl-x86_64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-apple-darwin.tar.gz) |
 
 Windows PowerShell, in an empty download directory (the C runtime is statically linked):
 
 ```powershell
-$base = 'https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7'
+$base = 'https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0'
 $archive = 'rnl-x86_64-pc-windows-msvc.zip'
 Invoke-WebRequest "$base/$archive" -OutFile $archive
 Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
@@ -152,7 +152,7 @@ case "$(uname -s):$(uname -m)" in
   Darwin:x86_64) target=x86_64-apple-darwin ;;
   *) echo 'No prebuilt CLI for this platform; build from source.' >&2; exit 1 ;;
 esac
-base=https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7
+base=https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0
 archive=rnl-$target.tar.gz
 curl -fL "$base/$archive" -o "$archive"
 curl -fL "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
@@ -176,10 +176,10 @@ downloads may require the quarantine removal above. Verify SHA256 before running
 
 ### Build from source
 
-With Rust 1.89 or later, for Core 0.6.7:
+With Rust 1.89 or later, for Core 0.7.0:
 
 ```bash
-git clone --branch core-v0.6.7 --depth 1 https://github.com/rich-netlist/rnl
+git clone --branch core-v0.7.0 --depth 1 https://github.com/rich-netlist/rnl
 cd rnl
 cargo build --locked --release -p rnl-cli       # writes target/release/rnl
 target/release/rnl check my.sp
@@ -253,7 +253,7 @@ rnl upgrade old.sp --approximate -o upgraded    # also make choices that may cha
 The core as WebAssembly, for Node and browsers. It reads the same files, in memory.
 
 ```bash
-npm install --save-exact @rich-netlist/runtime@0.6.7
+npm install --save-exact @rich-netlist/runtime@0.7.0
 ```
 
 A complete checker, `check.mjs`; run it with `node check.mjs top.sp [outdir]`:
@@ -398,7 +398,7 @@ drawing when UI access is available before saying that the circuit loaded.
 The [desktop viewer](https://github.com/rich-netlist/rnl/tree/main/apps/desktop)
 reads local files by their paths, including dependencies. It draws, shows
 diagnostics and supports [preview, apply and save](#preview-apply-and-save).
-Check the [Viewer release notes](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.6.6) for the exact asset names and runtime requirements.
+Check the [Viewer release notes](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.7.0) for the exact asset names and runtime requirements.
 
 - Windows x64 offers a current-user installer, an MSI, a portable executable and a ZIP with public packages. The desktop app requires WebView2.
 - Linux x86_64 desktop builds use WebKitGTK 4.1 and an Ubuntu 22.04-compatible glibc. Choose an AppImage with or without public packages, or a Debian package with a separate public-package add-on.
@@ -852,10 +852,10 @@ the bottom.
 
 ## The VS Code viewer
 
-Viewer 0.6.6 includes `RNL-Viewer-0.6.6-vscode.vsix` for VS Code 1.90 or newer and compatible editors. The universal extension bundles the four pinned public packages for offline use. Download the `.vsix` and verify it against `SHA256SUMS.txt`, then run **Extensions: Install from VSIX…** in VS Code or use the command below. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
+Viewer 0.7.0 includes `RNL-Viewer-0.7.0-vscode.vsix` for VS Code 1.90 or newer and compatible editors. The universal extension bundles the four pinned public packages for offline use. Download the `.vsix` and verify it against `SHA256SUMS.txt`, then run **Extensions: Install from VSIX…** in VS Code or use the command below. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
 
 ```sh
-code --install-extension "RNL-Viewer-0.6.6-vscode.vsix"
+code --install-extension "RNL-Viewer-0.7.0-vscode.vsix"
 ```
 
 Format 2 library manifests (`rnl.lib.json`, `<name>.rnl.lib.json`, or `rnl-library.json`) open via **Open in Viewer** without altering the default JSON editor. In a trusted workspace, run **RNL: Start Agent Control**, open a Viewer tab and start a new integrated terminal. The terminal receives `RNL_VIEWER_CONTROL_URL` and `RNL_VIEWER_CONTROL`. Keep the token private. **RNL: Stop Agent Control** ends the session.
