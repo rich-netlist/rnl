@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 
 export const MIN_VERSION = "0.6.6";
 export const REPO = "rich-netlist/rnl";
-export const DEFAULT_TAG = "viewer-v0.7.0";
+export const DEFAULT_TAG = "viewer-v0.7.1";
 export const NUMERIC_OR_ARRAY_KEYS = new Set([
   "zoom",
   "factor",
