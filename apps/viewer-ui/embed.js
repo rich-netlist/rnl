@@ -1,11 +1,11 @@
 // Canvas-only web viewer. The desktop and the normal web page never start this controller.
 import { setBackground } from "./background.js";
 import { canvasPath, canvasToolbar, paintCanvasPath, stopCanvasGestures } from "./canvas-tools.js";
-import { startCommands } from "./commands.js";
+import { command, startCommands } from "./commands.js";
 import { clearDrawing, fit } from "./drawing.js";
 import { resetBuffers } from "./edits.js";
 import { setFlylines } from "./flylines.js";
-import { setGrid } from "./grid.js";
+import { gridState, setGrid } from "./grid.js";
 import { setHoverNames, setHoverRoles } from "./hover.js";
 import { toggleLayout } from "./layout-frame.js";
 import { setNetLabels } from "./net-labels.js";
@@ -20,7 +20,7 @@ import { EMBED_DISPLAY_FEATURES } from "./viewer-api-contract.js";
 import { viewerChannel } from "./window-session.js";
 import { current, doc, setDoc } from "./state.js";
 import { enterRow, enterRoot } from "./subcircuits.js";
-import { showOverlays } from "./usages.js";
+import { groupsVisible, overlayChoices, showOverlays } from "./usages.js";
 import { $ } from "./util.js";
 import { startLoading, nextPaint } from "./loading.js";
 import { m, setText } from "./i18n.js";
@@ -158,7 +158,15 @@ async function open(source, packages, isCurrent, initial, message, signal) {
 }
 
 function controls() {
-  const toolbar = canvasToolbar("embed", { persistBackground: false });
+  const toolbar = canvasToolbar("embed", {
+    persistBackground: false,
+    onCommand: command,
+    onToggleGroups: () => showOverlays({ groups: !groupsVisible() }),
+    isGridShown: () => gridState().shown,
+    isUsagesShown: () => overlayChoices().usages,
+    isGroupsShown: groupsVisible,
+    isCurrentsShown: () => overlayChoices().currents,
+  });
   crumbs = canvasPath("embed");
   link = document.createElement("a");
   link.id = "embed-open";
@@ -205,6 +213,7 @@ export async function startEmbed() {
     const grid = params.get("grid");
     // Every display aid except Show Names on Hover starts off in an embedded drawing,
     // unless the address turns it on explicitly.
+    showOverlays({ groups: false });
     applyDisplay({
       background: params.get("background") === "dark" ? "dark" : "light",
       grid: grid === "dots" || grid === "lines" ? grid : "off",

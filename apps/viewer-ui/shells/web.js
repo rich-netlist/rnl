@@ -1619,7 +1619,7 @@ async function openUrl() {
 // Initial file-picker filter matching rnl_view::formats::listed_suffixes() plus library manifests,
 // populated synchronously so opening File > Open File before WASM formats() settles keeps the filter
 // without breaking the browser's user-gesture activation; formats() refreshes it from the core.
-const DEFAULT_OPEN_ACCEPT = ".sp,.spi,.spice,.cir,.ckt,.net,.netlist,.inc,.lib,.scs,.rnl,.va,.vams,.rnl.lib.json";
+const DEFAULT_OPEN_ACCEPT = ".sp,.spi,.spice,.cir,.ckt,.net,.netlist,.inc,.lib,.scs,.rnl,.va,.vams,.rnl.lib.json,.rnl.json";
 
 const fileInput = embed ? null : input("file-input", false);
 if (fileInput) fileInput.accept = DEFAULT_OPEN_ACCEPT;
@@ -1957,10 +1957,11 @@ export default {
   async formats() {
     const { list } = await (await someCore()).formats({ formats: {} });
     // HTML accept takes suffixes, not literal basenames. Keep multiple selection and
-    // the browser's All files escape for rnl.lib.json, rnl-library.json and custom names.
+    // the browser's All files escape for rnl.json, rnl.lib.json, rnl-library.json and custom names.
     if (fileInput) {
       const suffixes = new Set(list.flatMap((f) => f.listed ?? []));
       suffixes.add("rnl.lib.json");
+      suffixes.add("rnl.json");
       fileInput.accept = [...suffixes].map((s) => `.${s}`).join(",");
     }
     return list;

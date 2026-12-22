@@ -19,71 +19,76 @@ export function stopCanvasGestures(...controls) {
   }
 }
 
-export function canvasToolbar(prefix, { persistBackground, extra = [] }) {
-  const toolbar = document.createElement("div");
-  toolbar.className = `canvas-toolbar ${prefix}-toolbar`;
-  toolbar.setAttribute("role", "group");
-  setAttr(toolbar, "aria-label", m("Canvas tools"));
-  const buttons = [
-    ["fit", m("Fit to window"), "M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4", fit],
-    ["zoom-in", m("Zoom in"), "M3 8h10M8 3v10", () => zoomCenter(1.25)],
-    ["zoom-out", m("Zoom out"), "M3 8h10", () => zoomCenter(0.8)],
-    ["background", m("Switch between white and black background"), "M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2z",
-      () => setBackground(isDark() ? "light" : "dark", { persist: persistBackground }), "M8 2a6 6 0 0 0 0 12z"],
-    ...extra,
-  ];
-  for (const [id, label, drawing, action, solid] of buttons) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.id = `${prefix}-${id}`;
-    setAttr(button, "title", label);
-    setAttr(button, "aria-label", label);
-    const icon = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
-    icon.append(svgElement("path", { d: drawing, fill: "none", stroke: "currentColor", "stroke-width": 1.5,
-      "stroke-linecap": "round", "stroke-linejoin": "round" }));
-    if (solid) icon.append(svgElement("path", { d: solid, fill: "currentColor" }));
-    button.append(icon);
-    button.addEventListener("click", action);
-    toolbar.append(button);
+function toolbarSeparator() {
+  const sep = document.createElement("div");
+  sep.className = "toolbar-sep";
+  sep.setAttribute("role", "separator");
+  sep.setAttribute("aria-orientation", "horizontal");
+  return sep;
+}
+
+function toolbarButton(prefix, { id, label, d, solid, icon, action }) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = `${prefix}-${id}`;
+  setAttr(button, "title", label);
+  setAttr(button, "aria-label", label);
+  if (icon) {
+    button.append(icon());
+  } else {
+    const svg = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+    svg.append(svgElement("path", {
+      d, fill: "none", stroke: "currentColor", "stroke-width": 1.5,
+      "stroke-linecap": "round", "stroke-linejoin": "round",
+    }));
+    if (solid) svg.append(svgElement("path", { d: solid, fill: "currentColor" }));
+    button.append(svg);
   }
-  const background = toolbar.querySelector(`#${prefix}-background`);
-  const pressed = () => background.setAttribute("aria-pressed", String(isDark()));
-  window.addEventListener("background-colors", pressed);
-  pressed();
-  stopCanvasGestures(toolbar);
-  return toolbar;
+  button.addEventListener("click", action);
+  return button;
 }
 
 /**
- * Mount the full-viewer top-right vertical quick-action toolbar inside `#canvas`.
- * Automatically hides itself while Minimal mode is active so only one `.canvas-toolbar` is visible.
+ * Shared 8-button + separator floating canvas toolbar used by full viewer, web embed, minimal mode,
+ * and the ephemeral sidebar panel. Optional `extra` buttons are appended after a second separator.
  */
-export function viewerToolbar({
-  onCommand,
-  onToggleGroups,
-  isGridShown,
-  isUsagesShown,
-  isGroupsShown,
-  isCurrentsShown,
-  isMinimalOn,
-}) {
+export function canvasToolbar(prefix, {
+  id = null,
+  persistBackground = false,
+  onCommand = null,
+  onToggleGrid = null,
+  onToggleUsages = null,
+  onToggleGroups = null,
+  onToggleCurrents = null,
+  isGridShown = null,
+  isUsagesShown = null,
+  isGroupsShown = null,
+  isCurrentsShown = null,
+  extra = [],
+} = {}) {
   const toolbar = document.createElement("div");
-  toolbar.id = "viewer-toolbar";
-  toolbar.className = "canvas-toolbar viewer-toolbar";
+  if (id) toolbar.id = id;
+  toolbar.className = `canvas-toolbar ${prefix}-toolbar`;
   toolbar.setAttribute("role", "group");
   setAttr(toolbar, "aria-label", m("Canvas tools"));
 
+  const run = (cmd, fallback) => () => (onCommand ? onCommand(cmd) : fallback?.());
   const items = [
-    { id: "fit", label: m("Fit to window (F)"), d: "M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4", action: () => onCommand("fit") },
-    { id: "zoom-in", label: m("Zoom in"), d: "M3 8h10M8 3v10", action: () => onCommand("zoom-in") },
-    { id: "zoom-out", label: m("Zoom out"), d: "M3 8h10", action: () => onCommand("zoom-out") },
-    { id: "grid", label: m("Show grid (G)"), d: "M2 2h12v12H2zM6 2v12M10 2v12M2 6h12M2 10h12", action: () => onCommand("toggle-grid") },
+    { id: "fit", label: m("Fit to window (F)"), d: "M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4", action: run("fit", fit) },
+    { id: "zoom-in", label: m("Zoom in"), d: "M3 8h10M8 3v10", action: run("zoom-in", () => zoomCenter(1.25)) },
+    { id: "zoom-out", label: m("Zoom out"), d: "M3 8h10", action: run("zoom-out", () => zoomCenter(0.8)) },
+    {
+      id: "grid",
+      label: m("Show grid (G)"),
+      d: "M2 2h12v12H2zM6 2v12M10 2v12M2 6h12M2 10h12",
+      action: () => (onToggleGrid ? onToggleGrid() : onCommand?.("toggle-grid")),
+    },
     {
       id: "background",
       label: m("Canvas background"),
       d: "M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2z",
       solid: "M8 2a6 6 0 0 0 0 12z",
-      action: () => setBackground(isDark() ? "light" : "dark", { persist: true }),
+      action: () => setBackground(isDark() ? "light" : "dark", { persist: persistBackground }),
     },
     null,
     {
@@ -100,7 +105,7 @@ export function viewerToolbar({
         );
         return svg;
       },
-      action: () => onCommand("toggle-usages"),
+      action: () => (onToggleUsages ? onToggleUsages() : onCommand?.("toggle-usages")),
     },
     {
       id: "groups",
@@ -126,44 +131,25 @@ export function viewerToolbar({
       label: m("Show current directions (Shift+R)"),
       d: "M1.5 8H14.5",
       solid: "M6 4.5 11.5 8 6 11.5z",
-      action: () => onCommand("toggle-currents"),
+      action: () => (onToggleCurrents ? onToggleCurrents() : onCommand?.("toggle-currents")),
     },
   ];
 
   for (const item of items) {
-    if (!item) {
-      const sep = document.createElement("div");
-      sep.className = "toolbar-sep";
-      sep.setAttribute("role", "separator");
-      sep.setAttribute("aria-orientation", "horizontal");
-      toolbar.append(sep);
-      continue;
+    toolbar.append(item ? toolbarButton(prefix, item) : toolbarSeparator());
+  }
+  if (extra.length) {
+    toolbar.append(toolbarSeparator());
+    for (const [btnId, label, drawing, action, solid] of extra) {
+      toolbar.append(toolbarButton(prefix, { id: btnId, label, d: drawing, solid, action }));
     }
-    const button = document.createElement("button");
-    button.type = "button";
-    button.id = `viewer-${item.id}`;
-    setAttr(button, "title", item.label);
-    setAttr(button, "aria-label", item.label);
-    if (item.icon) {
-      button.append(item.icon());
-    } else {
-      const icon = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
-      icon.append(svgElement("path", {
-        d: item.d, fill: "none", stroke: "currentColor", "stroke-width": 1.5,
-        "stroke-linecap": "round", "stroke-linejoin": "round",
-      }));
-      if (item.solid) icon.append(svgElement("path", { d: item.solid, fill: "currentColor" }));
-      button.append(icon);
-    }
-    button.addEventListener("click", item.action);
-    toolbar.append(button);
   }
 
-  const gridBtn = toolbar.querySelector("#viewer-grid");
-  const bgBtn = toolbar.querySelector("#viewer-background");
-  const usagesBtn = toolbar.querySelector("#viewer-usages");
-  const groupsBtn = toolbar.querySelector("#viewer-groups");
-  const currentsBtn = toolbar.querySelector("#viewer-currents");
+  const gridBtn = toolbar.querySelector(`#${prefix}-grid`);
+  const bgBtn = toolbar.querySelector(`#${prefix}-background`);
+  const usagesBtn = toolbar.querySelector(`#${prefix}-usages`);
+  const groupsBtn = toolbar.querySelector(`#${prefix}-groups`);
+  const currentsBtn = toolbar.querySelector(`#${prefix}-currents`);
 
   const syncGrid = () => gridBtn?.setAttribute("aria-pressed", String(Boolean(isGridShown?.())));
   const syncBg = () => bgBtn?.setAttribute("aria-pressed", String(isDark()));
@@ -172,19 +158,45 @@ export function viewerToolbar({
     groupsBtn?.setAttribute("aria-pressed", String(Boolean(isGroupsShown?.())));
     currentsBtn?.setAttribute("aria-pressed", String(Boolean(isCurrentsShown?.())));
   };
-  const syncMinimal = () => {
-    toolbar.hidden = Boolean(isMinimalOn?.());
-  };
 
   window.addEventListener("grid-changed", syncGrid);
   window.addEventListener("background-colors", syncBg);
   window.addEventListener("overlays-changed", syncOverlays);
-  window.addEventListener("viewer-minimal", syncMinimal);
   syncGrid();
   syncBg();
   syncOverlays();
-  syncMinimal();
   stopCanvasGestures(toolbar);
+  return toolbar;
+}
+
+/**
+ * Mount the full-viewer top-right vertical quick-action toolbar inside `#canvas`.
+ * Automatically hides itself while Minimal mode is active so only one `.canvas-toolbar` is visible.
+ */
+export function viewerToolbar({
+  onCommand,
+  onToggleGroups,
+  isGridShown,
+  isUsagesShown,
+  isGroupsShown,
+  isCurrentsShown,
+  isMinimalOn,
+}) {
+  const toolbar = canvasToolbar("viewer", {
+    id: "viewer-toolbar",
+    persistBackground: true,
+    onCommand,
+    onToggleGroups,
+    isGridShown,
+    isUsagesShown,
+    isGroupsShown,
+    isCurrentsShown,
+  });
+  const syncMinimal = () => {
+    toolbar.hidden = Boolean(isMinimalOn?.());
+  };
+  window.addEventListener("viewer-minimal", syncMinimal);
+  syncMinimal();
   return toolbar;
 }
 

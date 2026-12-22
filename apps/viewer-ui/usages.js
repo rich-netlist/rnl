@@ -242,11 +242,16 @@ export function startUsages() {
   notifyOverlays();
 }
 /**
- * Show or hide usages and current directions as a manifest's display settings say (display.js):
- * for this page only, not kept in the settings.
+ * Show or hide usages, group frames and current directions as a manifest's display settings or
+ * an embedded viewer say (display.js, embed.js): for this page only, not kept in the settings.
  */
-export function showOverlays({ usages, currents }) {
+export function showOverlays({ usages, groups, currents }) {
   if (typeof usages === "boolean") { shown = usages; setCheck("toggle-usages", shown); }
+  if (typeof groups === "boolean") {
+    groupsShown = groups;
+    const box = $("solve-group-frames");
+    if (box) box.checked = groupsShown;
+  }
   if (typeof currents === "boolean") { currentsShown = currents; setCheck("toggle-currents", currentsShown); }
   revision++;
   repaint();

@@ -5,10 +5,12 @@ import { clearLevelComments, isCommentBusy } from "./comment-actions.js";
 import { TRASH } from "./comment-card.js";
 import { hasSketchDrafts, sketchState } from "./comment-sketch.js";
 import { decide, inform, modal } from "./dialog.js";
+import { gridState } from "./grid.js";
 import { m, setAttr, tr } from "./i18n.js";
 import { showMenuBar } from "./menubar.js";
 import { shell } from "./shell.js";
 import { current, doc } from "./state.js";
+import { groupsVisible, overlayChoices, toggleGroups } from "./usages.js";
 import { $, svgElement } from "./util.js";
 
 const COMMENT_BUBBLE = "M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 13 11.5H7l-3.5 2.5v-2.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5z";
@@ -55,7 +57,16 @@ function addControls() {
     }
     extra.push(["full", m("Full Viewer"), "M2 3h12v10H2zM6 3v10M2 6h12", () => command("toggle-minimal")]);
   }
-  toolbar = canvasToolbar("minimal", { persistBackground: true, extra });
+  toolbar = canvasToolbar("minimal", {
+    persistBackground: true,
+    onCommand: command,
+    onToggleGroups: () => toggleGroups(),
+    isGridShown: () => gridState().shown,
+    isUsagesShown: () => overlayChoices().usages,
+    isGroupsShown: groupsVisible,
+    isCurrentsShown: () => overlayChoices().currents,
+    extra,
+  });
   if (shell.panel) {
     const wrap = document.createElement("div");
     wrap.className = "minimal-comment-wrap";

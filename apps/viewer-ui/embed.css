@@ -5,6 +5,7 @@ body.embed {
   --muted: #6b6b70;
   --line: #d9d9d4;
   --hover: #ececea;
+  --active: #e3edf8;
   --accent: #14345c;
   color-scheme: light;
   grid-template-rows: minmax(0, 1fr);
@@ -15,6 +16,7 @@ body.embed[data-background="dark"] {
   --muted: #9a9aa2;
   --line: #38383d;
   --hover: #313137;
+  --active: #2c3f58;
   --accent: #8fb4e6;
   color-scheme: dark;
 }
@@ -22,6 +24,9 @@ body.embed[data-background="dark"] {
 .embed #app, .embed #app.sidebar-hidden { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .embed .drawing { grid-column: 1; grid-template-rows: minmax(0, 1fr); }
 .embed .drawing > .canvas { grid-row: 1; }
+.embed .embed-toolbar { max-height: calc(100% - 36px); overflow-y: auto; scrollbar-width: none; }
+.embed .embed-toolbar::-webkit-scrollbar { display: none; }
+.embed .embed-toolbar button { flex: none; }
 #embed-open[hidden] { display: none; }
 #embed-open { position: absolute; right: 8px; bottom: 8px; z-index: 5; color: var(--muted); font-size: 11px; }
 .embed .empty { max-width: calc(100% - 32px); overflow-wrap: anywhere; }
@@ -30,7 +35,16 @@ body.embed[data-background="dark"] {
    on hover or keyboard focus, arranged horizontally so every button fits even on a short row. */
 @media (max-height: 180px) {
   .embed .canvas { --fit-margin: 2px; --fit-content: 1; }
-  .embed .canvas-toolbar { flex-direction: row; top: 4px; right: 4px; }
+  .embed .canvas-toolbar {
+    flex-direction: row;
+    top: 4px;
+    right: 4px;
+    max-height: none;
+    max-width: calc(100% - 8px);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .embed .canvas-toolbar .toolbar-sep { width: 1px; height: 18px; margin: 5px 2px; }
   #embed-open { bottom: 2px; right: 4px; font-size: 9px; }
   .embed .canvas-toolbar, #embed-open { opacity: 0; pointer-events: none; }
   .embed .canvas:hover .canvas-toolbar, .embed .canvas:focus-within .canvas-toolbar,
