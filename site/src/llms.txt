@@ -1,6 +1,6 @@
 # RNL (Rich Netlist)
 
-> RNL writes the drawing of a schematic into a SPICE or Spectre netlist as comment records (`@RNL`), so the netlist alone is the source of the schematic. This file tells an AI agent how to install the RNL skill, a folder that teaches reading, writing, checking and drawing RNL 0.4 revision 4 (core 0.6.7 and viewer 0.6.6; basic 0.4 support starts in core 0.6.0; a file of 0.3 is converted first with `rnl upgrade` of core 0.5.7), and where the rest is.
+> RNL writes the drawing of a schematic into a SPICE or Spectre netlist as comment records (`@RNL`), so the netlist alone is the source of the schematic. This file tells an AI agent how to install the RNL skill, a folder that teaches reading, writing, checking and drawing RNL 0.4 revision 4 (core 0.7.0 and viewer 0.7.0; basic 0.4 support starts in core 0.6.0; a file of 0.3 is converted first with `rnl upgrade` of core 0.5.7), and where the rest is.
 
 ## Install the skill
 
