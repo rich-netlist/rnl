@@ -355,6 +355,10 @@ fn encoding(name: &Option<String>) -> Result<OutputEncoding, Failure> {
     name.as_deref().unwrap_or("preserve").parse().map_err(bad)
 }
 
+fn allowed_dirs(app: &App) -> Vec<String> {
+    app.roots.list().iter().map(|p| files::page_path(p)).collect()
+}
+
 fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, Failure> {
     let method = request.method.as_str();
     let get = matches!(method, "GET" | "HEAD");
@@ -385,7 +389,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 "capabilities": {"network": true},
                 "initial": app.initial.iter().map(|p| files::page_path(p)).collect::<Vec<_>>(),
                 "home": files::home().map(|h| files::page_path(&h)),
-                "allowed": app.roots.list().iter().map(|p| files::page_path(p)).collect::<Vec<_>>(),
+                "allowed": allowed_dirs(app),
                 "settings": app.settings.path().to_string_lossy(),
                 "reloadOnChange": app.reload_on_change,
                 "control": app.control.is_some(),
@@ -473,7 +477,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             }
             let real = app.roots.open_file(&path).map_err(forbidden)?;
             app.watcher.watch(&real);
-            Ok(Response::json(200, &json!({ "path": files::page_path(&real) })))
+            Ok(Response::json(200, &json!({ "path": files::page_path(&real), "allowed": allowed_dirs(app) })))
         }
         "/api/agent-path" if method == "POST" => {
             // a path an agent gave a command in place of the chooser (the page's agent API): it must be below a folder
@@ -515,7 +519,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 return Ok(Response::json(200, &json!({ "text": text })));
             }
             let opened = crate::library::open(&app.roots, &path).map_err(forbidden)?;
-            Ok(Response::json(200, &json!({ "library": opened })))
+            Ok(Response::json(200, &json!({ "library": opened, "allowed": allowed_dirs(app) })))
         }
         "/api/library-folder" if method == "POST" => {
             #[derive(Deserialize)]
@@ -540,7 +544,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 return Err(bad("the path is not absolute"));
             }
             app.roots.allow_chosen(&dir).map_err(forbidden)?;
-            Ok(Response::json(200, &json!({ "dir": allow.dir })))
+            Ok(Response::json(200, &json!({ "dir": allow.dir, "allowed": allowed_dirs(app) })))
         }
         "/api/path" if get => {
             // a PATH folder of the settings, and no other: the chooser (`/api/ls`) gives names; this gives what the Library
@@ -567,7 +571,10 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             let names = |paths: &[std::path::PathBuf]| paths.iter().map(|p| files::page_path(p)).collect::<Vec<_>>();
             Ok(Response::json(
                 200,
-                &json!({ "files": names(&listing.files), "dirs": names(&listing.dirs), "truncated": listing.truncated }),
+                &json!({
+                    "files": names(&listing.files), "dirs": names(&listing.dirs), "truncated": listing.truncated,
+                    "allowed": allowed_dirs(app),
+                }),
             ))
         }
         "/api/folder" if method == "POST" => {
@@ -586,7 +593,13 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             // (as every viewer gives a folder's listing, rnl_view::folder::Listing: the folder by its name when it had more)
             let listed = rnl_files::walk::folder_files(&dir, rnl_files::walk::INCLUDE_FOLDER).map_err(bad)?;
             let found = listed.files.iter().map(|p| files::page_path(p)).collect::<Vec<_>>();
-            Ok(Response::json(200, &json!({ "files": found, "truncated": listed.truncated, "limit": listed.limit })))
+            Ok(Response::json(
+                200,
+                &json!({
+                    "files": found, "truncated": listed.truncated, "limit": listed.limit,
+                    "allowed": allowed_dirs(app),
+                }),
+            ))
         }
         "/api/save" if method == "POST" => {
             #[derive(Deserialize)]
@@ -667,7 +680,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             app.roots.allow_chosen(&dir).map_err(forbidden)?;
             let real = files::canonical(&dir).ok_or_else(|| bad("the folder is not there"))?;
             *app.project_root.lock().unwrap_or_else(|e| e.into_inner()) = Some(real.clone());
-            Ok(Response::json(200, &json!({ "dir": files::page_path(&real) })))
+            Ok(Response::json(200, &json!({ "dir": files::page_path(&real), "allowed": allowed_dirs(app) })))
         }
         "/api/project-existing" if method == "POST" => {
             #[derive(Deserialize)]
@@ -1150,6 +1163,55 @@ pub(crate) mod tests {
             body.len()
         );
         assert_eq!(ask(&app, &raw, body.as_bytes()).0, 403);
+    }
+
+    #[test]
+    fn a_manifest_reports_directory_grants_separately_from_individual_files() {
+        let (mut app, token, dir) = app(Site::Embedded);
+        app.roots = Roots::default();
+        let key = sign_in(&app, &token);
+        let path = dir.join("design.rnl.json");
+        let open = |file| {
+            let manifest = json!({"format": 3, "entries": ["top.sp"], "files": {"top.sp": file}});
+            std::fs::write(&path, manifest.to_string()).unwrap();
+            let (head, body) = post("/api/library", &key, &json!({"path": files::page_path(&path)}));
+            let (status, _, body) = ask(&app, &head, &body);
+            assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+            let response: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert!(response["library"].is_object());
+            response
+        };
+        assert_eq!(open(json!({}))["allowed"], json!([]));
+        app.roots.check(&dir.join("top.sp"), true).unwrap();
+        let parent = files::page_path(&dir);
+        let names = get(&format!("/api/comment-names?dir={}", encode_path(&parent)), Some(&key));
+        assert_eq!(ask(&app, &names, b"").0, 403);
+        let (head, body) = post("/api/watch-folders", &key, &json!({"folder": parent}));
+        assert_eq!(ask(&app, &head, &body).0, 403);
+
+        let models = dir.join("models");
+        std::fs::create_dir(&models).unwrap();
+        assert_eq!(open(json!({"baseDir": "models"}))["allowed"], json!([files::page_path(&models)]));
+    }
+
+    #[test]
+    fn open_and_allow_report_the_updated_directory_list() {
+        let (mut app, token, dir) = app(Site::Embedded);
+        app.roots = Roots::default();
+        let key = sign_in(&app, &token);
+        let send = |route, data| {
+            let (head, body) = post(route, &key, &data);
+            let (status, _, body) = ask(&app, &head, &body);
+            assert_eq!(status, 200);
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        };
+        let parent = files::page_path(dir.parent().unwrap());
+        let opened = send("/api/open", json!({"path": files::page_path(&dir.join("top.sp"))}));
+        assert_eq!(opened["allowed"], json!([parent]));
+        let (_guard, extra) = crate::test_dir("allow");
+        let other = files::page_path(&extra);
+        let allowed = send("/api/allow", json!({"dir": other}));
+        assert_eq!(allowed["allowed"], json!([parent, other]));
     }
 
     #[test]
