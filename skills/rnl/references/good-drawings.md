@@ -1,8 +1,10 @@
-# Writing RNL that a solver draws well
+# Drawing clear schematics with RNL
 
-This page is for files left to a solver: you write what the circuit is and how its parts relate, and `rnl solve` finds the coordinates. It assumes the short guide ([language.md](language.md)); look every name up in [packages.md](packages.md). The solver is a preview, and it says so when it runs: when the drawing must be exact, write every position yourself (PLACE, ORIENT and WIRE) instead of solving.
+With **explicit description**, you specify coordinates, orientations and wire paths using `@PLACE`, `@ORIENT` and `@WIRE`. With **semantic solving**, you describe circuit structures, layout constraints and routing intent, then run `rnl solve`. You can mix the two, but using one approach throughout usually works better. Models with strong visual and spatial reasoning can start with explicit description. Otherwise, start with semantic solving. If a few attempts leave the drawing hard to read, try switching approaches. See [how to choose](../SKILL.md#choose-a-drawing-approach).
 
-The points below say what to write. Complete files that follow them are in [the examples](#examples).
+Even when you draw every wire by hand, use `@AS` to describe the structures and roles you recognize. A reviewer can then trace a differential pair, its tail branch and its current mirror load from the records as well as from the drawing.
+
+Start with the [short language guide](language.md) and look up each name in [packages.md](packages.md). The [examples](#examples) show complete files drawn by semantic solving.
 
 ## Rails and current
 
@@ -162,6 +164,8 @@ The solver draws only the wires that WIRE, ROUTE-NET and ROUTE-OBJECT ask for an
 
 ## Check, solve and look
 
+For an explicit drawing, check and render `circuit.sp` directly. For semantic solving, check both the input and the solved copy.
+
 ```bash
 rnl check circuit.sp
 rnl solve circuit.sp -o solved --solver-config 'limit="time",seconds=30'
@@ -175,12 +179,14 @@ rnl render solved/circuit.sp -o png --png
   - RNL5100 to RNL5104: facts discarded because they conflict; RNL5104 names the statement that caused it.
   - RNL7001 crossings, RNL7014 wire-over-text: change the order of the columns, or move the part a crossing wire serves next to it.
   - RNL7005 name-only, RNL7008 partly-named: a pin is joined only by its name; route the net if it is a main net, leave it if it is a bias or a rail.
-- Look at the picture as a reader would: the signal from left to right, the current from top to bottom, matched devices side by side, nothing upside down. Add the one fact that says how something should be, and solve again.
+- Follow the signal from left to right and the current from top to bottom. Check that matched devices sit side by side and nothing is upside down. If a key relationship is missing, describe it and solve again. If the drawing still reads poorly after a few attempts, try explicit description.
 
 ## Fine-tuning a solved drawing
 
+**Copy the geometry you want to adjust out of the `type="generated"` block.** Put the relevant `@PLACE`, `@ORIENT` or `@WIRE` statements in your own `@RNL` record at the same level and adjust them by hand. For a small change such as moving one device or rerouting a wire, this often works better than adding increasingly precise constraints.
+
 - The solver writes its result into a record of its own at the end of each level, `@RNL(type="generated", …)`. The next solve leaves these records out when it reads the level and then replaces them as a whole, so whatever is changed inside them is lost.
-- To keep part of a result, copy those statements, such as a PLACE, an ORIENT or a WIRE, out of the generated record into a record of your own (`* @RNL { … }`), and change or add to them there. Your record stays and binds the next solve; what you did not copy is solved again.
+- Your own record (`* @RNL { … }` in SPICE) stays in effect on the next solve. The solver can still adjust the geometry you leave open.
 
   ```rnl
   #M1 @PLACE(10, 20) => @ORIENT("MY"); /* copied from the generated record, then moved */
