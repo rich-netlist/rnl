@@ -19,7 +19,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -150,7 +150,19 @@ impl Control {
 
     /// Whether a window or a live browser page can receive commands.
     pub fn is_ready(&self, quiet: Option<u64>) -> bool {
-        let mut state = self.lock();
+        self.ready_locked(self.lock(), quiet)
+    }
+
+    fn authorized(&self, request: &Request) -> Result<MutexGuard<'_, State>, Response> {
+        let given = credential(request)?;
+        let state = self.lock();
+        if !crate::security::same(given, &state.token) {
+            return Err(denied());
+        }
+        Ok(state)
+    }
+
+    fn ready_locked(&self, mut state: MutexGuard<'_, State>, quiet: Option<u64>) -> bool {
         self.tidy(&mut state, Instant::now(), quiet);
         state.window_ready || state.browser.as_ref().is_some_and(|page| page.active)
     }
@@ -163,18 +175,18 @@ impl Control {
     /// `quiet` is the seconds since the page last said it was open (`App::quiet_for`).
     #[cfg(test)]
     fn ask(&self, request: Value, wait: Duration, quiet: Option<u64>) -> Result<Answer, Refused> {
-        self.ask_notifying(request, wait, quiet, || {})
+        self.ask_notifying(self.lock(), request, wait, quiet, || {})
     }
 
     fn ask_notifying(
         &self,
+        mut state: MutexGuard<'_, State>,
         request: Value,
         wait: Duration,
         quiet: Option<u64>,
         notify: impl FnOnce(),
     ) -> Result<Answer, Refused> {
         let now = Instant::now();
-        let mut state = self.lock();
         self.tidy(&mut state, now, quiet);
         let browser = state.browser.as_ref().filter(|page| page.active);
         if !state.window_ready && browser.is_none() {
@@ -224,7 +236,16 @@ impl Control {
     /// The answer of the request `id`, waited for up to `wait`; None for a request the program does not have (never asked,
     /// or its answer was given more than `KEPT` ago).
     pub fn answer(&self, id: u64, wait: Duration, quiet: Option<u64>) -> Option<Answer> {
-        let mut state = self.lock();
+        self.answer_locked(self.lock(), id, wait, quiet)
+    }
+
+    fn answer_locked(
+        &self,
+        mut state: MutexGuard<'_, State>,
+        id: u64,
+        wait: Duration,
+        quiet: Option<u64>,
+    ) -> Option<Answer> {
         self.tidy(&mut state, Instant::now(), quiet);
         let known = state.answers.contains_key(&id)
             || state.running.as_ref().is_some_and(|r| r.id == id)
@@ -342,7 +363,15 @@ pub(crate) fn admit(control: Option<&Control>, request: &Request) -> Result<usiz
     let Some(control) = control else {
         return Err(Response::error(403, "agent control is not on: start the program with --agent-control"));
     };
-    let denied = || Response::error(403, "the control token is not this program's");
+    drop(control.authorized(request)?);
+    Ok(MAX_BODY)
+}
+
+fn denied() -> Response {
+    Response::error(403, "the control token is not this program's")
+}
+
+fn credential(request: &Request) -> Result<&str, Response> {
     let mut credential: Option<&str> = None;
     for (name, value) in &request.headers {
         let given = match name.as_str() {
@@ -359,15 +388,17 @@ pub(crate) fn admit(control: Option<&Control>, request: &Request) -> Result<usiz
         }
         credential = Some(given);
     }
-    if credential.is_some_and(|given| control.token_ok(given)) {
-        Ok(MAX_BODY)
-    } else {
-        Err(denied())
-    }
+    credential.ok_or_else(denied)
 }
 
 /// The HTTP control protocol shared by the browser and the desktop window.
 pub(crate) fn respond(control: &Control, request: &Request, quiet: Option<u64>, notify: impl FnOnce()) -> Response {
+    // Admission happened before reading the body. Keep the second check and the state
+    // operation under one lock so a token rotation cannot slip between them.
+    let state = match control.authorized(request) {
+        Ok(state) => state,
+        Err(response) => return response,
+    };
     let answered = |answer| match answer {
         Answer::Done(value) => Response::json(200, &value),
         Answer::Pending(id) => Response::json(202, &json!({ "id": id, "pending": true })),
@@ -385,7 +416,7 @@ pub(crate) fn respond(control: &Control, request: &Request, quiet: Option<u64>, 
                 Ok(asked) => asked,
                 Err(e) => return Response::error(400, &e),
             };
-            match control.ask_notifying(asked, WAIT, quiet, notify) {
+            match control.ask_notifying(state, asked, WAIT, quiet, notify) {
                 Ok(answer) => answered(answer),
                 Err(refused) => {
                     let (status, reason, message) = refused.said();
@@ -394,13 +425,13 @@ pub(crate) fn respond(control: &Control, request: &Request, quiet: Option<u64>, 
             }
         }
         ("/control/health", "GET" | "HEAD") => {
-            Response::json(200, &json!({ "ok": true, "ready": control.is_ready(quiet) }))
+            Response::json(200, &json!({ "ok": true, "ready": control.ready_locked(state, quiet) }))
         }
         ("/control/result", "GET" | "HEAD") => {
             let Some(id) = request.param("id").and_then(|i| i.parse().ok()) else {
                 return Response::error(400, "id is the number of a request");
             };
-            match control.answer(id, WAIT, quiet) {
+            match control.answer_locked(state, id, WAIT, quiet) {
                 Some(answer) => answered(answer),
                 None => Response::error(
                     404,
@@ -416,7 +447,7 @@ pub(crate) fn respond(control: &Control, request: &Request, quiet: Option<u64>, 
 pub struct WindowListener {
     port: u16,
     control: Arc<Control>,
-    stopped: Arc<AtomicBool>,
+    stopped: Arc<(Mutex<bool>, Condvar)>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -430,10 +461,10 @@ impl WindowListener {
     pub fn stop(&self) {
         let mut thread = self.thread.lock().unwrap_or_else(|e| e.into_inner());
         let Some(handle) = thread.take() else { return };
-        self.stopped.store(true, Ordering::Release);
+        let (stopped, wake) = &*self.stopped;
+        *stopped.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        wake.notify_all();
         self.control.window_ready(false);
-        let address = (Ipv4Addr::LOCALHOST, self.port).into();
-        let _ = TcpStream::connect_timeout(&address, Duration::from_millis(250));
         let _ = handle.join();
     }
 }
@@ -463,17 +494,32 @@ pub fn listen_window_managed(
         Ok((listener, port))
     })
     .map_err(io::Error::other)?;
-    let stopped = Arc::new(AtomicBool::new(false));
+    listener.set_nonblocking(true)?;
+    let stopped = Arc::new((Mutex::new(false), Condvar::new()));
     let stop = stopped.clone();
     let owner = control.clone();
     let notify = Arc::new(notify);
     let active = Arc::new(AtomicUsize::new(0));
     let thread = std::thread::Builder::new().spawn(move || {
-        for stream in listener.incoming() {
-            if stop.load(Ordering::Acquire) {
+        let (stopped, wake) = &*stop;
+        let stopped = || stopped.lock().unwrap_or_else(|e| e.into_inner());
+        while !*stopped() {
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                // WouldBlock is normal. Back off on other errors too, without delaying shutdown.
+                Err(_) => {
+                    let _wait = wake.wait_timeout_while(stopped(), Duration::from_millis(20), |done| !*done);
+                    continue;
+                }
+            };
+            if *stopped() {
                 break;
             }
-            let Ok(stream) = stream else { continue };
+            // Some platforms inherit the listening socket's nonblocking mode.
+            if stream.set_nonblocking(false).is_err() {
+                continue;
+            }
             // Leave space for clients retrieving a result even when the command queue is full.
             if active.fetch_add(1, Ordering::Relaxed) >= 2 * QUEUE {
                 active.fetch_sub(1, Ordering::Relaxed);
@@ -813,6 +859,38 @@ mod tests {
         let (status, response) = send(&address, "GET", "/control/result?id=1", &token, None).unwrap();
         assert_eq!(status, 200);
         assert_eq!(response, answer);
+    }
+
+    #[test]
+    fn rotating_after_header_admission_rejects_the_unfinished_command() {
+        use std::io::{Read, Write};
+
+        let (control, old) = Control::new();
+        control.window_ready(true);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(address).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let body = br#"{"state":true}"#;
+        let head = format!(
+            "POST /control HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {old}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        client.write_all(head.as_bytes()).unwrap();
+        // Drive the two HTTP stages separately so rotation happens exactly between them.
+        let head = http::read_head(&mut server).unwrap();
+        assert!(head.has_unread_body());
+        admit(Some(&control), &head.request).unwrap();
+        control.rotate_token();
+        client.write_all(body).unwrap();
+        let request = http::read_body(&mut server, head).unwrap();
+        let response = respond(&control, &request, None, || panic!("queued a revoked request"));
+        http::write_response(&mut server, &response, false, false).unwrap();
+        drop(server);
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+        assert_eq!(control.window_next(), None);
     }
 
     #[test]

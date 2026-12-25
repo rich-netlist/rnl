@@ -977,9 +977,14 @@ pub(crate) mod tests {
         };
         let legacy = format!("X-RNL-Control: {token}\n");
         let bearer = format!("Authorization: Bearer {token}\n");
-        for headers in
-            [legacy.clone(), bearer.clone(), format!("Authorization: bearer {token}\n"), format!("{legacy}{bearer}")]
-        {
+        for headers in [
+            legacy.clone(),
+            bearer.clone(),
+            format!("Authorization: bearer {token}\n"),
+            format!("{legacy}{bearer}"),
+            format!("{bearer}{bearer}"),
+            format!("{legacy}{legacy}"),
+        ] {
             let (status, fields, body) = health("GET", &headers);
             assert_eq!(status, 200);
             assert!(fields.iter().any(|(k, v)| k == "content-type" && v.starts_with("application/json")));
@@ -991,6 +996,8 @@ pub(crate) mod tests {
         assert_eq!(health("HEAD", "").0, 403);
         for headers in [
             String::new(),
+            format!("{bearer}Authorization: Bearer wrong\n"),
+            format!("{legacy}X-RNL-Control: wrong\n"),
             format!("{legacy}Authorization: Bearer wrong\n"),
             format!("{bearer}X-RNL-Control: wrong\n"),
             format!("Authorization: Basic {token}\n"),
