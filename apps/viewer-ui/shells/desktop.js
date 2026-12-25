@@ -48,13 +48,16 @@ let controlGen = 0;
 // command was running, or between a request for the next command and waiting for the event.
 async function controlStart() {
   if (controlActive) {
+    const gen = controlGen;
     const enabled = await invoke("control_start");
+    if (gen !== controlGen) return false;
     if (!enabled) controlStop();
     return enabled;
   }
   const gen = ++controlGen;
   queued = false;
   const unlisten = await tauri.event.listen("agent-control-queued", () => {
+    if (gen !== controlGen) return;
     queued = true;
     wakeControl?.();
   });
@@ -89,14 +92,21 @@ function controlStop() {
 }
 
 async function controlNext() {
+  const gen = controlGen;
   for (;;) {
-    if (!controlActive) return null;
+    if (!controlActive || gen !== controlGen) return null;
     queued = false;
     const next = await invoke("control_next");
-    if (!controlActive) return null;
+    if (!controlActive || gen !== controlGen) return null;
     if (next) return next;
-    if (!queued) await new Promise((resolve) => { wakeControl = resolve; });
-    wakeControl = null;
+    if (!queued) {
+      await new Promise((resolve) => {
+        if (!controlActive || gen !== controlGen) return resolve();
+        wakeControl = resolve;
+      });
+      if (!controlActive || gen !== controlGen) return null;
+      wakeControl = null;
+    }
   }
 }
 

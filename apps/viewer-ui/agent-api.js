@@ -688,9 +688,11 @@ export async function ensureControl() {
       return true;
     }
     controlRunning = true;
-    void controlledBrowser(session).finally(() => {
-      if (session === controlSession) controlRunning = false;
-    });
+    void controlledBrowser(session)
+      .catch((error) => console.warn("Viewer agent control could not start", error))
+      .finally(() => {
+        if (session === controlSession) controlRunning = false;
+      });
     return true;
   })();
   controlStarting = starting;
@@ -755,8 +757,10 @@ async function pollControl(page, session) {
       const answer = await controlAnswer(asked.request).catch((error) =>
         failure("failed", error instanceof Error ? error.message : String(error)));
       if (session !== controlSession) break;
-      await shell.controlDone(asked.id, answer).catch(() =>
-        shell.controlDone(asked.id, failure("failed", "The answer could not be sent: it may be too large.")).catch(() => {}));
+      await shell.controlDone(asked.id, answer).catch(() => {
+        if (session !== controlSession) return;
+        return shell.controlDone(asked.id, failure("failed", "The answer could not be sent: it may be too large.")).catch(() => {});
+      });
     } finally {
       clearInterval(heartbeat);
     }

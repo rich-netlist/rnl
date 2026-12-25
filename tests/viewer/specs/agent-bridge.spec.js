@@ -138,6 +138,7 @@ test("full bridge lifecycle: start, privacy redline, show/hide, rotate, copy, st
   expect(promptCopied).toContain("/control/health");
   expect(promptCopied).toContain("Authorization: Bearer");
   expect(promptCopied).toContain("X-RNL-Control");
+  expect(promptCopied).toContain("Content-Type: application/json");
   expect(promptCopied).toContain("busy");
 
   // Enqueue a control state query while dialog is open -> answered via controlDone with redacted dialog.
@@ -304,6 +305,196 @@ test("desktop shell controlStart/controlStop cleanly unregisters Tauri listeners
     received: { id: 42, request: { state: true } },
     activeFinal: 0,
   });
+});
+
+test("stale delayed control_next and controlDone from a stopped generation never disrupt a restarted session", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy");
+  const desktopResult = await page.evaluate(async () => {
+    let running = false;
+    let listeners = [];
+    let holdFirstNext = true;
+    let resolveDelayedNext = null;
+    const queued = [];
+    window.__TAURI__ = {
+      core: {
+        async invoke(cmd) {
+          if (cmd === "agent_bridge_start") {
+            running = true;
+            return { running: true, port: 28002, url: "http://127.0.0.1:28002/control", token: "1".repeat(64) };
+          }
+          if (cmd === "agent_bridge_stop") {
+            running = false;
+            return { running: false, port: null, url: null, token: null };
+          }
+          if (cmd === "control_start") return running;
+          if (cmd === "control_next") {
+            if (holdFirstNext) {
+              holdFirstNext = false;
+              return new Promise((resolve) => { resolveDelayedNext = resolve; });
+            }
+            return queued.shift() ?? null;
+          }
+          if (cmd === "control_done") return null;
+          return null;
+        },
+      },
+      event: {
+        async listen(name, handler) {
+          const entry = { name, handler, active: true };
+          listeners.push(entry);
+          return () => { entry.active = false; };
+        },
+      },
+      app: { async getVersion() { return "0.0.0"; } },
+    };
+    const { default: desktop } = await import("./shells/desktop.js");
+    await desktop.agentBridge.start();
+    await desktop.controlStart();
+    // Generation 1 is blocked inside invoke("control_next").
+    const oldPoll = desktop.controlNext();
+    while (!resolveDelayedNext) await Promise.resolve();
+
+    // Stop generation 1 and immediately start generation 2 before old invoke resolves.
+    desktop.controlStop();
+    await desktop.agentBridge.stop();
+    await desktop.agentBridge.start();
+    await desktop.controlStart();
+    const newPoll = desktop.controlNext();
+    await Promise.resolve();
+
+    // Resolve the delayed generation-1 invoke("control_next"): must return null without clobbering wakeControl.
+    resolveDelayedNext(null);
+    const oldResult = await oldPoll;
+
+    // Enqueue the first request of generation 2 and wake its listener.
+    queued.push({ id: 1, request: { state: true } });
+    listeners.filter((l) => l.active).forEach((l) => l.handler({ payload: null }));
+    const newResult = await newPoll;
+    const activeListeners = listeners.filter((l) => l.active).length;
+    desktop.controlStop();
+    return { oldResult, newResult, activeListeners };
+  });
+  expect(desktopResult).toEqual({
+    oldResult: null,
+    newResult: { id: 1, request: { state: true } },
+    activeListeners: 1,
+  });
+
+  // Delayed controlDone rejection from an old session must not send a fallback answer into a restarted session.
+  await viewer.open("04-hierarchy", BRIDGE_RUNNING);
+  await page.evaluate(() => {
+    window.fakeShell.bridge.holdDoneReject = true;
+    window.fakeShell.bridge.enqueue(1, { state: true });
+  });
+  await expect.poll(() => page.evaluate(() => window.fakeShell.calls.filter((c) => c[0] === "controlDone").length)).toBe(1);
+  await page.evaluate(async () => {
+    const api = await import("./agent-api.js");
+    api.stopControl();
+    await api.ensureControl();
+    window.fakeShell.bridge.rejectHeldDone("stale send failed");
+  });
+  await page.waitForTimeout(60);
+  expect(await page.evaluate(() => window.fakeShell.calls.filter((c) => c[0] === "controlDone").length)).toBe(1);
+  expect(await page.evaluate(() => window.fakeShell.bridge.answers.length)).toBe(0);
+});
+
+test("reopening the dialog while stop is in flight waits for settlement and avoids inverted toggles", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", BRIDGE_RUNNING);
+  const dialog = page.locator("dialog.dialog.agent-bridge-dialog");
+  const toggle = page.locator("#agent-bridge-toggle");
+  const pill = page.locator("#agent-bridge-pill");
+
+  await expect(pill).toBeVisible();
+  await page.evaluate(() => window.fakeShell.menu("connect-agent"));
+  await expect(dialog).toBeVisible();
+  await expect(toggle).toHaveText("Stop Bridge");
+
+  // Hold stop() in flight, click Stop Bridge, close dialog via Escape, and reopen immediately.
+  await page.evaluate(() => { window.fakeShell.bridge.holdStop = true; });
+  await toggle.click();
+  await page.keyboard.press("Escape");
+  await dialogGone(page);
+
+  await page.evaluate(() => window.fakeShell.menu("connect-agent"));
+  await page.waitForTimeout(40);
+  // Dialog stays closed until the in-flight stop finishes.
+  await expect(dialog).toHaveCount(0);
+
+  await page.evaluate(() => window.fakeShell.bridge.releaseStop());
+  await expect(dialog).toBeVisible();
+  await expect(page.locator("#agent-bridge-state")).toHaveText("Stopped · No port listening");
+  await expect(toggle).toHaveText("Start Bridge");
+  await expect(pill).toBeHidden();
+
+  // Clicking Start Bridge starts cleanly instead of inverting back to stopped.
+  await toggle.click();
+  await expect(page.locator("#agent-bridge-state")).toHaveText("Running · Port 27302");
+  await expect(toggle).toHaveText("Stop Bridge");
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText("Agent: 27302");
+});
+
+test("browser control loop catches sessionStorage errors without unhandled promise rejection", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy");
+  const errors = [];
+  const warnings = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "warning") warnings.push(msg.text());
+  });
+
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { ensureControl, stopControl } = await import("./agent-api.js");
+    stopControl();
+    delete shell.controlStart;
+    shell.controlNext = async () => null;
+    shell.controlDone = async () => {};
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() { throw new DOMException("Storage disabled", "SecurityError"); },
+    });
+    await ensureControl();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+
+  expect(errors).toEqual([]);
+  expect(warnings.some((w) => w.includes("Viewer agent control could not start"))).toBe(true);
+});
+
+test("short 480x320 viewport keeps dialog body scrollable without overlapping the Close button", async ({ page, viewer }) => {
+  await page.setViewportSize({ width: 480, height: 320 });
+  await viewer.open("04-hierarchy", BRIDGE_RUNNING);
+  await page.evaluate(() => window.fakeShell.menu("connect-agent"));
+
+  const dialog = page.locator("dialog.dialog.agent-bridge-dialog");
+  await expect(dialog).toBeVisible();
+  const layout = await dialog.evaluate((el) => {
+    const body = el.querySelector(".dialog-body");
+    const buttons = el.querySelector(".dialog-buttons");
+    const close = buttons.querySelector("button");
+    const bodyRect = body.getBoundingClientRect();
+    const buttonsRect = buttons.getBoundingClientRect();
+    const closeRect = close.getBoundingClientRect();
+    return {
+      overflowY: getComputedStyle(body).overflowY,
+      bodyBottom: bodyRect.bottom,
+      buttonsTop: buttonsRect.top,
+      closeTop: closeRect.top,
+      closeBottom: closeRect.bottom,
+      closeLeft: closeRect.left,
+      closeRight: closeRect.right,
+      scrollHeight: body.scrollHeight,
+      clientHeight: body.clientHeight,
+    };
+  });
+  expect(layout.overflowY).toBe("auto");
+  expect(layout.bodyBottom).toBeLessThanOrEqual(layout.buttonsTop + 0.5);
+  expect(layout.closeTop).toBeGreaterThanOrEqual(0);
+  expect(layout.closeBottom).toBeLessThanOrEqual(320);
+  expect(layout.closeLeft).toBeGreaterThanOrEqual(0);
+  expect(layout.closeRight).toBeLessThanOrEqual(480);
+  expect(layout.scrollHeight).toBeGreaterThan(layout.clientHeight);
 });
 
 test("visual review screenshots for light/dark x stopped/running", async ({ page, viewer }) => {

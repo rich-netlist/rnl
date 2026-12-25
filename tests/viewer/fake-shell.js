@@ -248,6 +248,8 @@ const bridgeTransport = (() => {
   let token = running ? nextToken() : null;
   let controlActive = false;
   let wakeControl = null;
+  let heldStop = null;
+  let heldDone = null;
   const queue = [];
   const snapshot = () => running
     ? { running: true, port, url: `http://127.0.0.1:${port}/control`, token }
@@ -259,6 +261,18 @@ const bridgeTransport = (() => {
     controlNextCalls: 0,
     answers: [],
     fail: null,
+    holdStop: false,
+    releaseStop() {
+      const release = heldStop;
+      heldStop = null;
+      release?.();
+    },
+    holdDoneReject: false,
+    rejectHeldDone(error = "send failed") {
+      const reject = heldDone;
+      heldDone = null;
+      reject?.(error);
+    },
     enqueue(id, request) {
       queue.push({ id, request });
       const wake = wakeControl;
@@ -287,6 +301,10 @@ const bridgeTransport = (() => {
       },
       async stop() {
         fake.calls.push(["agentBridge.stop"]);
+        if (bridge.holdStop) {
+          bridge.holdStop = false;
+          await new Promise((resolve) => { heldStop = resolve; });
+        }
         if (bridge.fail === "stop") { bridge.fail = null; throw "stop failed"; }
         running = false;
         port = null;
@@ -332,6 +350,10 @@ const bridgeTransport = (() => {
     },
     async controlDone(id, answer) {
       fake.calls.push(["controlDone", id]);
+      if (bridge.holdDoneReject) {
+        bridge.holdDoneReject = false;
+        await new Promise((_, reject) => { heldDone = reject; });
+      }
       bridge.answers.push({ id, answer });
     },
   };

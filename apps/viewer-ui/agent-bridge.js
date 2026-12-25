@@ -11,8 +11,21 @@ const STOPPED = Object.freeze({ running: false, port: null, url: null, token: nu
 const COPIED_MS = 1500;
 
 let currentStatus = STOPPED;
+let pendingAction = null;
 let opening = false;
 let initialized = false;
+
+function runBridgeAction(task) {
+  const action = (async () => {
+    try {
+      await task();
+    } finally {
+      if (pendingAction === action) pendingAction = null;
+    }
+  })();
+  pendingAction = action;
+  return action;
+}
 
 function normalizeStatus(status) {
   if (!status || status.running !== true || !Number.isInteger(status.port) || !status.url || !status.token) {
@@ -68,7 +81,7 @@ function buildAgentPrompt(status) {
     "",
     String(m("Direct HTTP endpoints (header Authorization: Bearer <KEY> or X-RNL-Control: <KEY>):")),
     `  GET  ${healthUrl}`,
-    `  POST ${url}  {"state":true} | {"list":true} | {"command":"...","args":{}}`,
+    `  POST ${url}  (Content-Type: application/json)  {"state":true} | {"list":true} | {"command":"...","args":{}}`,
     `  GET  ${resultUrl}`,
     "",
     String(m("Notes:")),
@@ -135,6 +148,8 @@ export async function openAgentBridgeDialog() {
   opening = true;
   let initialError = null;
   try {
+    if (pendingAction) await pendingAction.catch(() => {});
+    if (modal()) return;
     syncPill(await shell.agentBridge.status());
   } catch (error) {
     initialError = m`Could not read bridge status: ${errorMessage(error)}`;
@@ -282,56 +297,68 @@ export async function openAgentBridgeDialog() {
     }, COPIED_MS));
   }
 
+  function disableKeepingFocus(button, disabled) {
+    if (disabled && document.activeElement === button) {
+      root.closest("dialog")?.querySelector(".dialog-buttons button")?.focus();
+    }
+    button.disabled = disabled;
+  }
+
   function render() {
     const running = currentStatus.running;
     dot.classList.toggle("running", running);
     setText(stateText, running ? m`Running · Port ${currentStatus.port}` : m("Stopped · No port listening"));
     toggleBtn.classList.toggle("primary", !running);
     setText(toggleBtn, running ? m("Stop Bridge") : m("Start Bridge"));
-    toggleBtn.disabled = busy;
+    disableKeepingFocus(toggleBtn, busy);
     details.hidden = !running;
     urlInput.value = running ? currentStatus.url : "";
     tokenInput.value = running ? currentStatus.token : "";
     tokenInput.type = tokenVisible ? "text" : "password";
     setText(revealBtn, tokenVisible ? m("Hide") : m("Show"));
     revealBtn.setAttribute("aria-pressed", String(tokenVisible));
-    revealBtn.disabled = busy || !running;
-    rotateBtn.disabled = busy || !running;
-    copyCliBtn.disabled = busy || !running;
-    copyPromptBtn.disabled = busy || !running;
+    disableKeepingFocus(revealBtn, busy || !running);
+    disableKeepingFocus(rotateBtn, busy || !running);
+    disableKeepingFocus(copyCliBtn, busy || !running);
+    disableKeepingFocus(copyPromptBtn, busy || !running);
   }
 
   toggleBtn.addEventListener("click", async () => {
-    if (busy) return;
+    if (busy || pendingAction) return;
+    const wasRunning = currentStatus.running;
     busy = true;
     setError(null);
     resetCopyButtons();
     render();
     try {
-      if (currentStatus.running) {
-        const stopped = await shell.agentBridge.stop();
-        stopControl();
-        tokenVisible = false;
-        syncPill(stopped);
-      } else {
-        const started = await shell.agentBridge.start();
-        syncPill(started);
-        if (currentStatus.running) {
-          try {
-            const attached = await ensureControl();
-            if (!attached) setError(m("Bridge started, but the control loop could not attach."));
-          } catch (error) {
-            setError(m`Bridge started, but the control loop could not attach: ${errorMessage(error)}`);
+      await runBridgeAction(async () => {
+        if (wasRunning) {
+          const stopped = await shell.agentBridge.stop();
+          stopControl();
+          tokenVisible = false;
+          syncPill(stopped);
+        } else {
+          const started = await shell.agentBridge.start();
+          syncPill(started);
+          if (currentStatus.running) {
+            try {
+              const attached = await ensureControl();
+              if (!attached && root.isConnected) setError(m("Bridge started, but the control loop could not attach."));
+            } catch (error) {
+              if (root.isConnected) setError(m`Bridge started, but the control loop could not attach: ${errorMessage(error)}`);
+            }
           }
         }
-      }
+      });
     } catch (error) {
-      setError(currentStatus.running
-        ? m`Could not stop the bridge: ${errorMessage(error)}`
-        : m`Could not start the bridge: ${errorMessage(error)}`);
+      if (root.isConnected) {
+        setError(wasRunning
+          ? m`Could not stop the bridge: ${errorMessage(error)}`
+          : m`Could not start the bridge: ${errorMessage(error)}`);
+      }
     } finally {
       busy = false;
-      render();
+      if (root.isConnected) render();
     }
   });
 
@@ -342,18 +369,20 @@ export async function openAgentBridgeDialog() {
   });
 
   rotateBtn.addEventListener("click", async () => {
-    if (busy || !currentStatus.running) return;
+    if (busy || pendingAction || !currentStatus.running) return;
     busy = true;
     setError(null);
     resetCopyButtons();
     render();
     try {
-      syncPill(await shell.agentBridge.rotate());
+      await runBridgeAction(async () => {
+        syncPill(await shell.agentBridge.rotate());
+      });
     } catch (error) {
-      setError(m`Could not rotate the access key: ${errorMessage(error)}`);
+      if (root.isConnected) setError(m`Could not rotate the access key: ${errorMessage(error)}`);
     } finally {
       busy = false;
-      render();
+      if (root.isConnected) render();
     }
   });
 
