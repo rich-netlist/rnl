@@ -18,7 +18,7 @@ mod security;
 mod service;
 mod settings;
 
-pub use control::{listen_window, Control};
+pub use control::{listen_window, listen_window_managed, Control, WindowListener};
 pub use files::{save_as, save_solved, write_chosen, Roots, SavedAs, SavedSolve};
 
 /// Keep the guard alive until the test's file handles have closed. Use the same canonical

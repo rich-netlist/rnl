@@ -968,6 +968,48 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn control_health_requires_matching_credentials_and_head_has_no_body() {
+        let (mut app, _, _) = app(Site::Embedded);
+        let (control, token) = crate::control::Control::new();
+        app.control = Some(control);
+        let health = |method: &str, headers: &str| {
+            ask(&app, &format!("{method} /control/health HTTP/1.1\nHost: 127.0.0.1:1\n{headers}"), b"")
+        };
+        let legacy = format!("X-RNL-Control: {token}\n");
+        let bearer = format!("Authorization: Bearer {token}\n");
+        for headers in [
+            legacy.clone(),
+            bearer.clone(),
+            format!("Authorization: bearer {token}\n"),
+            format!("{legacy}{bearer}"),
+            format!("{bearer}{bearer}"),
+            format!("{legacy}{legacy}"),
+        ] {
+            let (status, fields, body) = health("GET", &headers);
+            assert_eq!(status, 200);
+            assert!(fields.iter().any(|(k, v)| k == "content-type" && v.starts_with("application/json")));
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), json!({"ok":true,"ready":false}));
+        }
+        let (status, _, body) = health("HEAD", &bearer);
+        assert_eq!(status, 200);
+        assert!(body.is_empty());
+        assert_eq!(health("HEAD", "").0, 403);
+        for headers in [
+            String::new(),
+            format!("{bearer}Authorization: Bearer wrong\n"),
+            format!("{legacy}X-RNL-Control: wrong\n"),
+            format!("{legacy}Authorization: Bearer wrong\n"),
+            format!("{bearer}X-RNL-Control: wrong\n"),
+            format!("Authorization: Basic {token}\n"),
+            format!("Authorization: Bearer  {token}\n"),
+            format!("Authorization: Bearer {token} \n"),
+            format!("Authorization: Bearer\t{token}\n"),
+        ] {
+            assert_eq!(health("GET", &headers).0, 403);
+        }
+    }
+
+    #[test]
     fn network_access_requires_the_page_and_a_window_or_persistent_grant() {
         let (mut app, token, _) = app(Site::Embedded);
         let key = sign_in(&app, &token);

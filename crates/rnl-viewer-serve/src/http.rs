@@ -364,7 +364,9 @@ pub fn read_head_within(stream: &mut TcpStream, time: Duration) -> Result<Head, 
         if name.is_empty() || name.bytes().any(|b| b <= b' ' || b == 0x7f) {
             return Err(Rejected(400, "a header name is not one"));
         }
-        headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+        // Preserve trailing whitespace on credentials so a malformed bearer token cannot match.
+        let value = if name.eq_ignore_ascii_case("authorization") { value.trim_start() } else { value.trim() };
+        headers.push((name.to_ascii_lowercase(), value.to_string()));
     }
     if headers.iter().any(|(n, _)| n == "transfer-encoding") {
         return Err(Rejected(501, "a chunked body is not taken"));
