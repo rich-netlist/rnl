@@ -576,6 +576,7 @@ function dialogShown() {
   const shown = [...document.querySelectorAll("dialog.dialog[open]")].at(-1);
   if (!shown) return null;
   const title = shown.querySelector(".dialog-title")?.textContent ?? "";
+  if (shown.dataset.private === "true") return { title, text: "" };
   const text = (shown.querySelector(".dialog-body")?.innerText ?? "").trim();
   return { title, text: text.slice(0, 2000) };
 }
@@ -645,34 +646,77 @@ function on(event, fn) {
 
 window.rnlViewer = Object.freeze({ version: 1, commands, run, state, on });
 
-let controlStarted = false;
+let controlSession = 0;
+let controlStarting = null;
+let controlRunning = false;
+let agentControlBound = false;
 
 /**
  * An agent that controls the page through the program (the local program, or the desktop's serve mode, started with
- * `--agent-control`; crates/rnl-viewer-serve control.rs): its requests, asked of the program one at a time, each answered
- * as `run`, `state` or `commands` answers. The page asks again as soon as it is answered, which a browser does at once in a
- * tab it does not show too. A shell without the program's control has no `controlNext`, and nothing is asked.
+ * `--agent-control`, or the desktop runtime bridge; crates/rnl-viewer-serve control.rs): its requests, asked of the
+ * program one at a time, each answered as `run`, `state` or `commands` answers. The page asks again as soon as it is
+ * answered, which a browser does at once in a tab it does not show too. A shell without the program's control has no
+ * `controlNext`, and nothing is asked.
  */
 export function startControl() {
-  if (!shell || controlStarted) return;
-  controlStarted = true;
-  shell.onAgentControl?.(controlAnswer);
+  if (!shell) return;
+  if (!agentControlBound) {
+    agentControlBound = true;
+    shell.onAgentControl?.(controlAnswer);
+  }
   if (!shell.controlNext) return;
-  void controlled().catch((error) => console.warn("Viewer agent control could not start", error));
+  void ensureControl().catch((error) => console.warn("Viewer agent control could not start", error));
 }
 
-async function controlled() {
-  if (shell.controlStart) {
-    if (await shell.controlStart()) return pollControl("");
-    return;
+/** Ensure the agent control loop is attached and polling for the active shell. Idempotent while running. */
+export async function ensureControl() {
+  if (!shell?.controlNext) return false;
+  if (controlRunning) return true;
+  if (controlStarting) return controlStarting;
+  const session = ++controlSession;
+  const starting = (async () => {
+    if (shell.controlStart) {
+      const enabled = await shell.controlStart();
+      if (!enabled || session !== controlSession) {
+        if (enabled && session !== controlSession) shell.controlStop?.();
+        return false;
+      }
+      controlRunning = true;
+      void pollControl("", session).finally(() => {
+        if (session === controlSession) controlRunning = false;
+      });
+      return true;
+    }
+    controlRunning = true;
+    void controlledBrowser(session).finally(() => {
+      if (session === controlSession) controlRunning = false;
+    });
+    return true;
+  })();
+  controlStarting = starting;
+  try {
+    return await starting;
+  } finally {
+    if (controlStarting === starting) controlStarting = null;
   }
+}
+
+/** Stop the active agent control loop and release its native listener without triggering retry sleeps. */
+export function stopControl() {
+  controlSession += 1;
+  controlRunning = false;
+  controlStarting = null;
+  shell?.controlStop?.();
+}
+
+async function controlledBrowser(session) {
   const key = "rnl-control-page";
   const locks = navigator.locks;
   const stored = sessionStorage.getItem(key);
   const newId = () => crypto.randomUUID().replaceAll("-", "");
   const poll = (page) => {
     sessionStorage.setItem(key, page);
-    return pollControl(page);
+    return pollControl(page, session);
   };
   if (!locks) return poll(stored || newId());
 
@@ -681,30 +725,36 @@ async function controlled() {
     // On reload give the previous document a chance to release it, even when the lock service itself is slow.
     const claim = () => locks.request(`${key}:${stored}`, { ifAvailable: true }, (lock) => lock && poll(stored));
     await claim();
+    if (session !== controlSession) return;
     await new Promise((resolve) => setTimeout(resolve, 150));
+    if (session !== controlSession) return;
     await claim();
+    if (session !== controlSession) return;
   }
   // A duplicate inherited another tab's id, or this is a new tab.
   const page = newId();
   return locks.request(`${key}:${page}`, () => poll(page));
 }
 
-async function pollControl(page) {
-  for (;;) {
+async function pollControl(page, session) {
+  while (session === controlSession) {
     let asked;
     try {
       asked = await shell.controlNext(page);
     } catch {
+      if (session !== controlSession) break;
       // the program is busy, or gone: asked again in a while
       await new Promise((resolve) => setTimeout(resolve, 5000));
       continue;
     }
+    if (session !== controlSession) break;
     if (!asked) continue;
     // During a slow command there is no regular poll. Renew the browser tab's lease with a separate ping.
     const heartbeat = page && setInterval(() => { void shell.controlNext(`live${page}`).catch(() => {}); }, 25000);
     try {
       const answer = await controlAnswer(asked.request).catch((error) =>
         failure("failed", error instanceof Error ? error.message : String(error)));
+      if (session !== controlSession) break;
       await shell.controlDone(asked.id, answer).catch(() =>
         shell.controlDone(asked.id, failure("failed", "The answer could not be sent: it may be too large.")).catch(() => {}));
     } finally {

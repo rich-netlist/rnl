@@ -40,27 +40,60 @@ function syncCloseGuard() {
 
 let queued = false;
 let wakeControl = null;
+let unlistenControl = null;
+let controlActive = false;
+let controlGen = 0;
 
 // Install the listener before marking the window ready. Keep a notification that arrived while a
 // command was running, or between a request for the next command and waiting for the event.
 async function controlStart() {
+  if (controlActive) {
+    const enabled = await invoke("control_start");
+    if (!enabled) controlStop();
+    return enabled;
+  }
+  const gen = ++controlGen;
+  queued = false;
   const unlisten = await tauri.event.listen("agent-control-queued", () => {
     queued = true;
     wakeControl?.();
   });
+  if (gen !== controlGen) {
+    unlisten();
+    return false;
+  }
   let enabled = false;
   try {
     enabled = await invoke("control_start");
-    return enabled;
+    if (enabled && gen === controlGen) {
+      unlistenControl = unlisten;
+      controlActive = true;
+      return true;
+    }
+    return false;
   } finally {
-    if (!enabled) unlisten();
+    if (!enabled || gen !== controlGen) unlisten();
   }
+}
+
+function controlStop() {
+  controlGen += 1;
+  controlActive = false;
+  queued = false;
+  const unlisten = unlistenControl;
+  unlistenControl = null;
+  unlisten?.();
+  const wake = wakeControl;
+  wakeControl = null;
+  wake?.();
 }
 
 async function controlNext() {
   for (;;) {
+    if (!controlActive) return null;
     queued = false;
     const next = await invoke("control_next");
+    if (!controlActive) return null;
     if (next) return next;
     if (!queued) await new Promise((resolve) => { wakeControl = resolve; });
     wakeControl = null;
@@ -334,8 +367,15 @@ export default {
   agentChoose: choice.begin,
   agentChosen: choice.end,
   controlStart,
+  controlStop,
   controlNext,
   controlDone: (id, answer) => invoke("control_done", { id, answer }),
+  agentBridge: {
+    status: () => invoke("agent_bridge_status"),
+    start: () => invoke("agent_bridge_start"),
+    stop: () => invoke("agent_bridge_stop"),
+    rotate: () => invoke("agent_bridge_rotate"),
+  },
   // a library read in place (library-open.js): the folder chosen for File > Open Library Folder and its JSON files,
   // and a manifest among the files opened, told by its content (units.rs)
   async pickLibrary() {

@@ -182,6 +182,23 @@ export function inform({ title, paragraphs }) {
 }
 
 /**
+ * Show a custom modal panel with a single Close button. When `privateDialog` is true, marks the
+ * `<dialog>` with `data-private="true"` so the agent API redacts its body text.
+ *
+ * @param {{ title: string | object, content: Node, className?: string, privateDialog?: boolean,
+ *   focus?: HTMLElement }} options
+ * @returns {Promise<void>}
+ */
+export function showPanel({ title, content, className = "", privateDialog = false, focus }) {
+  const d = frame(title, "", m("Close"), false);
+  d.ok.classList.remove("default");
+  if (className) d.el.classList.add(...className.split(/\s+/).filter(Boolean));
+  if (privateDialog) d.el.dataset.private = "true";
+  append(d.body, content);
+  return d.show(focus || d.ok, () => null).then(() => {});
+}
+
+/**
  * Show a message with Cancel and a button that acts, labelled `action`, such as one that opens a
  * page.
  *
@@ -341,5 +358,5 @@ function frame(title, text, action, cancel = true, others = []) {
     });
   }
 
-  return { id, body, ok, show, cancel: () => dismiss() };
+  return { id, el, body, ok, show, cancel: () => dismiss() };
 }
