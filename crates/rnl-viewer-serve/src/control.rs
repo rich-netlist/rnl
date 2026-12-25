@@ -2,9 +2,10 @@
 //! commands of the page's agent API (apps/viewer-ui/agent-api.js), with a token of its own that the program prints on its
 //! standard output, and nowhere else. Off unless asked for.
 //!
-//! - The agent asks `POST /control` (`X-RNL-Control: <token>`) with `{ "command", "args" }`, `{ "state": true }` or
+//! - The agent asks `POST /control` (`X-RNL-Control: <token>` or `Authorization: Bearer <token>`) with `{ "command", "args" }`, `{ "state": true }` or
 //!   `{ "list": true }`. The request waits in a queue for the page, and the agent for its answer, up to `WAIT`: the page's
 //!   answer as it gave it, or 202 with the request's id, to ask for again at `GET /control/result?id=`.
+//! - An authenticated GET or HEAD to `/control/health` checks readiness without queuing work.
 //! - The page asks for the next request, `GET /api/control/next` (with the session's key), and waits up to `POLL` for one;
 //!   it runs it, and gives its answer at `POST /api/control/done`. A page asks again as soon as it is answered, which a
 //!   browser does at once for a tab it does not show, whose timers it slows to one a minute.
@@ -18,7 +19,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -52,13 +53,13 @@ const PAGE_GONE: u64 = 180;
 
 /// The control of one run of the program: its token, and the requests.
 pub struct Control {
-    token: String,
     state: Mutex<State>,
     changed: Condvar,
 }
 
 #[derive(Default)]
 struct State {
+    token: String,
     next_id: u64,
     /// The requests not yet given to the page, in the order they came.
     waiting: VecDeque<(u64, Value)>,
@@ -128,12 +129,30 @@ impl Control {
     /// A control with a new token, and the token, for the program to print.
     pub fn new() -> (Control, String) {
         let token = crate::security::random_hex();
-        (Control { token: token.clone(), state: Mutex::default(), changed: Condvar::new() }, token)
+        let state = State { token: token.clone(), ..State::default() };
+        (Control { state: Mutex::new(state), changed: Condvar::new() }, token)
     }
 
     /// Whether `given` is the token.
     pub fn token_ok(&self, given: &str) -> bool {
-        crate::security::same(given, &self.token)
+        crate::security::same(given, &self.lock().token)
+    }
+
+    /// Replace the credential and discard cached results under the same lock.
+    pub fn rotate_token(&self) -> String {
+        let token = crate::security::random_hex();
+        let mut state = self.lock();
+        state.token.clone_from(&token);
+        state.answers.clear();
+        self.changed.notify_all();
+        token
+    }
+
+    /// Whether a window or a live browser page can receive commands.
+    pub fn is_ready(&self, quiet: Option<u64>) -> bool {
+        let mut state = self.lock();
+        self.tidy(&mut state, Instant::now(), quiet);
+        state.window_ready || state.browser.as_ref().is_some_and(|page| page.active)
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -218,6 +237,10 @@ impl Control {
         loop {
             if let Some((_, answer)) = state.answers.get(&id) {
                 return Answer::Done(answer.clone());
+            }
+            // A rotation can clear a completed answer before this waiter reacquires the lock.
+            if state.running.as_ref().is_none_or(|r| r.id != id) && !state.waiting.iter().any(|(i, _)| *i == id) {
+                return Answer::Done(failure("failed", "the result is no longer available"));
             }
             let now = Instant::now();
             if now >= deadline {
@@ -312,14 +335,34 @@ fn take_next(state: &mut State, browser: bool) -> Option<(u64, Value)> {
 }
 
 pub(crate) fn is_route(path: &str) -> bool {
-    matches!(path, "/control" | "/control/result")
+    matches!(path, "/control" | "/control/result" | "/control/health")
 }
 
 pub(crate) fn admit(control: Option<&Control>, request: &Request) -> Result<usize, Response> {
-    match control {
-        None => Err(Response::error(403, "agent control is not on: start the program with --agent-control")),
-        Some(control) if control.token_ok(request.header("x-rnl-control").unwrap_or("")) => Ok(MAX_BODY),
-        Some(_) => Err(Response::error(403, "the control token is not this program's")),
+    let Some(control) = control else {
+        return Err(Response::error(403, "agent control is not on: start the program with --agent-control"));
+    };
+    let denied = || Response::error(403, "the control token is not this program's");
+    let mut credential: Option<&str> = None;
+    for (name, value) in &request.headers {
+        let given = match name.as_str() {
+            "x-rnl-control" => value.as_str(),
+            "authorization" => value
+                .split_once(' ')
+                .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+                .map(|(_, token)| token)
+                .ok_or_else(denied)?,
+            _ => continue,
+        };
+        if credential.is_some_and(|first| !crate::security::same(first, given)) {
+            return Err(denied());
+        }
+        credential = Some(given);
+    }
+    if credential.is_some_and(|given| control.token_ok(given)) {
+        Ok(MAX_BODY)
+    } else {
+        Err(denied())
     }
 }
 
@@ -350,6 +393,9 @@ pub(crate) fn respond(control: &Control, request: &Request, quiet: Option<u64>, 
                 }
             }
         }
+        ("/control/health", "GET" | "HEAD") => {
+            Response::json(200, &json!({ "ok": true, "ready": control.is_ready(quiet) }))
+        }
         ("/control/result", "GET" | "HEAD") => {
             let Some(id) = request.param("id").and_then(|i| i.parse().ok()) else {
                 return Response::error(400, "id is the number of a request");
@@ -362,19 +408,72 @@ pub(crate) fn respond(control: &Control, request: &Request, quiet: Option<u64>, 
                 ),
             }
         }
-        _ => Response::error(405, "POST /control, and GET /control/result?id="),
+        _ => Response::error(405, "POST /control, GET /control/result?id=, or GET /control/health"),
     }
 }
 
-/// Start a loopback listener for a native window. It serves only the two agent routes; the webview receives a
-/// notification via `notify` and uses the in-process queue. The caller prints the returned address and token.
+/// A loopback listener owned by a native window. Dropping it stops the bridge.
+pub struct WindowListener {
+    port: u16,
+    control: Arc<Control>,
+    stopped: Arc<AtomicBool>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl WindowListener {
+    /// The port assigned to this bridge on 127.0.0.1.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Fail outstanding work and wait for the listening socket to close.
+    pub fn stop(&self) {
+        let mut thread = self.thread.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(handle) = thread.take() else { return };
+        self.stopped.store(true, Ordering::Release);
+        self.control.window_ready(false);
+        let address = (Ipv4Addr::LOCALHOST, self.port).into();
+        let _ = TcpStream::connect_timeout(&address, Duration::from_millis(250));
+        let _ = handle.join();
+    }
+}
+
+impl Drop for WindowListener {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Start a listener that runs for the life of the program.
 pub fn listen_window(control: Arc<Control>, notify: impl Fn() + Send + Sync + 'static) -> io::Result<u16> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let port = listener.local_addr()?.port();
+    let mut listener = listen_window_managed(control, notify)?;
+    // Detach the accept thread, leaving no handle for Drop to stop.
+    listener.thread.get_mut().unwrap_or_else(|e| e.into_inner()).take();
+    Ok(listener.port())
+}
+
+/// Start a stoppable native window bridge. The webview receives a notification for each queued request.
+pub fn listen_window_managed(
+    control: Arc<Control>,
+    notify: impl Fn() + Send + Sync + 'static,
+) -> io::Result<WindowListener> {
+    let (listener, port) = crate::cli::viewer_listener(0, |port| {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        Ok((listener, port))
+    })
+    .map_err(io::Error::other)?;
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stop = stopped.clone();
+    let owner = control.clone();
     let notify = Arc::new(notify);
     let active = Arc::new(AtomicUsize::new(0));
-    std::thread::Builder::new().spawn(move || {
-        for stream in listener.incoming().flatten() {
+    let thread = std::thread::Builder::new().spawn(move || {
+        for stream in listener.incoming() {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok(stream) = stream else { continue };
             // Leave space for clients retrieving a result even when the command queue is full.
             if active.fetch_add(1, Ordering::Relaxed) >= 2 * QUEUE {
                 active.fetch_sub(1, Ordering::Relaxed);
@@ -392,7 +491,7 @@ pub fn listen_window(control: Arc<Control>, notify: impl Fn() + Send + Sync + 's
             }
         }
     })?;
-    Ok(port)
+    Ok(WindowListener { port, control: owner, stopped, thread: Mutex::new(Some(thread)) })
 }
 
 fn window_request(mut stream: TcpStream, control: &Control, notify: impl FnOnce()) {
@@ -412,7 +511,7 @@ fn window_request(mut stream: TcpStream, control: &Control, notify: impl FnOnce(
             return Err(Response::error(404, "this listener serves agent control only"));
         }
         if !matches!(head.request.method.as_str(), "GET" | "HEAD" | "POST") {
-            return Err(Response::error(405, "POST /control, and GET /control/result?id="));
+            return Err(Response::error(405, "POST /control, GET /control/result?id=, or GET /control/health"));
         }
         if head.length > admit(Some(control), &head.request)? {
             return Err(Response::error(413, "the body is too large"));
@@ -607,6 +706,86 @@ mod tests {
         assert!(!control.done(1, json!({ "ok": true })));
         control.window_ready(true);
         assert_eq!(control.window_next(), None);
+    }
+
+    #[test]
+    fn stopping_a_window_releases_the_port_and_wakes_running_and_queued_clients() {
+        let (control, token) = Control::new();
+        let control = Arc::new(control);
+        control.window_ready(true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let listener = listen_window_managed(control.clone(), move || tx.send(()).unwrap()).unwrap();
+        let address = format!("127.0.0.1:{}", listener.port());
+        let timeout = Duration::from_secs(5);
+        let (finished, replies) = std::sync::mpsc::channel();
+        for i in 0..2 {
+            let (address, token, finished) = (address.clone(), token.clone(), finished.clone());
+            std::thread::spawn(move || {
+                let result = send(&address, "POST", "/control", &token, Some(&json!({"state":true}))).unwrap();
+                finished.send(result).unwrap();
+            });
+            rx.recv_timeout(timeout).unwrap();
+            if i == 0 {
+                assert!(control.window_next().is_some());
+            }
+        }
+        listener.stop();
+        listener.stop();
+        assert!(!control.is_ready(None));
+        for _ in 0..2 {
+            let (status, reply) = replies.recv_timeout(timeout).unwrap();
+            assert_eq!(status, 200);
+            assert_eq!(reply["reason"], "failed");
+        }
+        assert!(TcpStream::connect(&address).is_err());
+        let restarted = listen_window_managed(control, || {}).unwrap();
+        let port = restarted.port();
+        drop(restarted);
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+    }
+
+    #[test]
+    fn window_health_and_token_rotation_cover_all_control_routes() {
+        let (control, old) = Control::new();
+        let control = Arc::new(control);
+        let page = control.clone();
+        let listener = listen_window_managed(control.clone(), move || {
+            let (id, _) = page.window_next().unwrap();
+            assert!(page.done(id, json!({"ok":true})));
+        })
+        .unwrap();
+        let address = format!("127.0.0.1:{}", listener.port());
+        let health = "/control/health";
+        let call = |method, path, key: &str| {
+            let body = json!({"state":true});
+            send(&address, method, path, key, (method == "POST").then_some(&body)).unwrap()
+        };
+        assert_eq!(call("GET", health, &old), (200, json!({"ok":true,"ready":false})));
+        control.window_ready(true);
+        assert_eq!(call("POST", health, &old).0, 405);
+        assert_eq!(call("POST", "/control", &old).0, 200);
+        let new = control.rotate_token();
+        assert_eq!(new.len(), 64);
+        assert!(new.bytes().all(|b| b.is_ascii_hexdigit()));
+        for (method, path) in [("POST", "/control"), ("GET", "/control/result?id=1"), ("GET", health)] {
+            assert_eq!(call(method, path, &old).0, 403);
+        }
+        assert_eq!(call("GET", "/control/result?id=1", &new).0, 404);
+        assert_eq!(call("GET", health, &new), (200, json!({"ok":true,"ready":true})));
+        assert_eq!(call("POST", "/control", &new).0, 200);
+        assert_eq!(call("GET", "/control/result?id=2", &new).0, 200);
+        control.window_ready(false);
+        assert_eq!(call("GET", health, &new), (200, json!({"ok":true,"ready":false})));
+    }
+
+    #[test]
+    fn health_expires_a_quiet_browser_without_consuming_command_quota() {
+        let control = with_page();
+        for _ in 0..=PER_SECOND {
+            assert!(control.is_ready(Some(0)));
+        }
+        assert!(control.lock().taken.is_empty());
+        assert!(!control.is_ready(Some(PAGE_GONE + 1)));
     }
 
     #[test]
