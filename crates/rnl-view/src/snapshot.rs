@@ -1190,7 +1190,7 @@ fn level_model(
     let junction = lv
         .junction
         .as_ref()
-        .map(|j| JunctionView { definition: j.definition.clone(), symbol: j.symbol.as_ref().and_then(&symbol_id) });
+        .map(|j| JunctionView { definition: j.definition.clone(), symbol: j.symbol.as_ref().and_then(symbol_id) });
     LevelModel {
         symbols: symbols.into_iter().map(|(_, r)| r).collect(),
         symbol,
