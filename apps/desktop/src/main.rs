@@ -452,7 +452,7 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
                 if let Some(control) = window.try_state::<agent::WindowControl>() {
-                    agent::page_left(&control);
+                    agent::shutdown(&control);
                 }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -464,6 +464,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             core_build_info,
+            agent::agent_bridge_status,
+            agent::agent_bridge_start,
+            agent::agent_bridge_stop,
+            agent::agent_bridge_rotate,
             agent::control_start,
             agent::control_next,
             agent::control_done,

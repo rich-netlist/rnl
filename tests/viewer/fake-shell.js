@@ -237,6 +237,127 @@ function bytesToBase64(bytes) {
 }
 
 const networkMode = params.get("network");
+const bridgeMode = platform === "desktop" ? params.get("agent-bridge") : null;
+const bridgeTransport = (() => {
+  if (!bridgeMode) return {};
+  let running = bridgeMode === "running";
+  let portSeq = 27300;
+  let tokenSeq = 0;
+  let port = running ? ++portSeq : null;
+  const nextToken = () => `${(++tokenSeq).toString(16).padStart(8, "0")}${"a1b2c3d4e5f60718".repeat(3)}90abcdef`;
+  let token = running ? nextToken() : null;
+  let controlActive = false;
+  let wakeControl = null;
+  let heldStop = null;
+  let heldDone = null;
+  const queue = [];
+  const snapshot = () => running
+    ? { running: true, port, url: `http://127.0.0.1:${port}/control`, token }
+    : { running: false, port: null, url: null, token: null };
+  const bridge = {
+    activeListeners: 0,
+    controlStarts: 0,
+    controlStops: 0,
+    controlNextCalls: 0,
+    answers: [],
+    fail: null,
+    holdStop: false,
+    releaseStop() {
+      const release = heldStop;
+      heldStop = null;
+      release?.();
+    },
+    holdDoneReject: false,
+    rejectHeldDone(error = "send failed") {
+      const reject = heldDone;
+      heldDone = null;
+      reject?.(error);
+    },
+    enqueue(id, request) {
+      queue.push({ id, request });
+      const wake = wakeControl;
+      wakeControl = null;
+      wake?.();
+    },
+    status: snapshot,
+  };
+  fake.bridge = bridge;
+  return {
+    agentBridge: {
+      async status() {
+        fake.calls.push(["agentBridge.status"]);
+        if (bridge.fail === "status") { bridge.fail = null; throw "status failed"; }
+        return snapshot();
+      },
+      async start() {
+        fake.calls.push(["agentBridge.start"]);
+        if (bridge.fail === "start") { bridge.fail = null; throw "bind failed"; }
+        if (!running) {
+          running = true;
+          port = ++portSeq;
+          token = nextToken();
+        }
+        return snapshot();
+      },
+      async stop() {
+        fake.calls.push(["agentBridge.stop"]);
+        if (bridge.holdStop) {
+          bridge.holdStop = false;
+          await new Promise((resolve) => { heldStop = resolve; });
+        }
+        if (bridge.fail === "stop") { bridge.fail = null; throw "stop failed"; }
+        running = false;
+        port = null;
+        token = null;
+        return snapshot();
+      },
+      async rotate() {
+        fake.calls.push(["agentBridge.rotate"]);
+        if (bridge.fail === "rotate") { bridge.fail = null; throw "rotate failed"; }
+        if (!running) throw "agent bridge is not running";
+        token = nextToken();
+        return snapshot();
+      },
+    },
+    async controlStart() {
+      fake.calls.push(["controlStart"]);
+      bridge.controlStarts += 1;
+      if (!running) return false;
+      if (!controlActive) {
+        controlActive = true;
+        bridge.activeListeners += 1;
+      }
+      return true;
+    },
+    controlStop() {
+      fake.calls.push(["controlStop"]);
+      bridge.controlStops += 1;
+      if (controlActive) {
+        controlActive = false;
+        bridge.activeListeners = Math.max(0, bridge.activeListeners - 1);
+      }
+      const wake = wakeControl;
+      wakeControl = null;
+      wake?.();
+    },
+    async controlNext() {
+      bridge.controlNextCalls += 1;
+      for (;;) {
+        if (!controlActive) return null;
+        if (queue.length > 0) return queue.shift();
+        await new Promise((resolve) => { wakeControl = resolve; });
+      }
+    },
+    async controlDone(id, answer) {
+      fake.calls.push(["controlDone", id]);
+      if (bridge.holdDoneReject) {
+        bridge.holdDoneReject = false;
+        await new Promise((_, reject) => { heldDone = reject; });
+      }
+      bridge.answers.push({ id, answer });
+    },
+  };
+})();
 const networkTransport = networkMode === "offline"
   ? { networkOffline: true }
   : networkMode === "ipc"
@@ -678,6 +799,7 @@ export default {
       }
     : {}),
   ...networkTransport,
+  ...bridgeTransport,
   setDirty(dirty) {
     fake.calls.push(["setDirty", dirty]);
   },

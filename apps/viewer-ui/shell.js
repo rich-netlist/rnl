@@ -64,10 +64,14 @@
  *   `agentPath` gave, in place of the chooser; `overwrite`, whether a file that is there is replaced.
  * @property {() => { used: boolean, exists: string | null }} [agentChosen] The command is done: whether it took the
  *   path, and the file it did not replace, for want of `overwrite`.
+ * @property {() => Promise<boolean>} [controlStart] Mark a native window ready to receive agent control requests after installing its notification listener.
+ * @property {() => void} [controlStop] Release a native window's agent control notification listener and wake any pending `controlNext`.
  * @property {(page: string) => Promise<{ id: number, request: object } | null>} [controlNext] The next request of an agent
  *   that controls the page through the program (`--agent-control`), which the program waits up to 25 s for; null for none.
  *   Only a shell whose program was started so has it (agent-api.js `startControl`).
  * @property {(id: number, answer: object) => Promise<void>} [controlDone] The answer to the request `id`.
+ * @property {{ status: () => Promise<{ running: boolean, port: number | null, url: string | null, token: string | null }>, start: () => Promise<{ running: boolean, port: number | null, url: string | null, token: string | null }>, stop: () => Promise<{ running: boolean, port: number | null, url: string | null, token: string | null }>, rotate: () => Promise<{ running: boolean, port: number | null, url: string | null, token: string | null }> }} [agentBridge]
+ *   Desktop runtime loopback bridge lifecycle controls (`File > Connect Agent...`).
  * @property {(answer: (request: object) => Promise<object>) => void} [onAgentControl] Give the host the page's control
  *   handler once the page is ready to receive requests.
  * @property {(dir: string, subfolders?: boolean) => Promise<string[] | { files: string[], dirs?: string[], truncated?: boolean }>} [pathPackages] Package and netlist paths in a PATH directory (desktop, and the local program's page), with those of its sub-folders when asked, and the folders lookup searches for it, in order (`dirs`, rnl_files::walk).

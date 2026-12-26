@@ -7,6 +7,7 @@ import { append, m, setText, startI18n } from "./i18n.js";
 import { startPool } from "./pool.js";
 import "./usage-menu.js";
 import { startControl } from "./agent-api.js";
+import { startAgentBridge } from "./agent-bridge.js";
 // (looks for the comment files of each document shown, and gives them their netlist's format before the first build)
 import "./comment-files.js";
 import { setOpenCommentFilesDirectly } from "./comment-bar.js";
@@ -154,6 +155,7 @@ start().catch((e) => {
   finishStartup(runStartupShortcuts);
   // an agent that controls the page through the program, once the page has started (agent-api.js)
   startControl();
+  void startAgentBridge();
 });
 
 // A handle for tests and the console, which cannot see into the modules.
