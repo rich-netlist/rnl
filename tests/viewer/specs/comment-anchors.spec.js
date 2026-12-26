@@ -262,3 +262,80 @@ test("hiding comments hides floating cards while preserving drafts, scroll and p
   await expect(page.locator("#canvas g.comment-marks")).toHaveCount(1);
   await page.keyboard.press("Escape");
 });
+
+test("toggling comments off hides uncommitted rectangle/point draft marks and composer, and restores both on toggle-on", async ({ page, viewer }) => {
+  await viewer.open("comment-anchors", { platform: "desktop" });
+  await command(page, "panel-hide");
+  await command(page, "fit");
+
+  // Draw a rectangle mark so stopTool() finishes and leaves the uncommitted .comment-draft + floating composer open.
+  await command(page, "comment-rectangle");
+  const canvasBox = await page.locator("#canvas").boundingBox();
+  const start = { x: canvasBox.x + 120, y: canvasBox.y + 120 };
+  const end = { x: canvasBox.x + 240, y: canvasBox.y + 200 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 6 });
+  await page.mouse.up();
+
+  await expect(page.locator("#canvas g.comment-draft")).toHaveCount(1);
+  const composerArea = page.locator("#comment-float .comment-box textarea");
+  await expect(composerArea).toBeVisible();
+  await composerArea.fill("Uncommitted rectangle draft");
+
+  // Toggle comments off: BOTH the uncommitted .comment-draft mark and the floating composer hide.
+  const toggleBtn = page.locator("#viewer-comments");
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#canvas g.comment-draft")).toHaveCount(0);
+  await expect(page.locator("#canvas g.comment-marks")).toHaveCount(0);
+  await expect(page.locator("#comment-float")).toBeHidden();
+
+  // Toggle comments back on: the draft mark and floating composer text restore intact.
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#canvas g.comment-draft")).toHaveCount(1);
+  await expect(composerArea).toBeVisible();
+  await expect(composerArea).toHaveValue("Uncommitted rectangle draft");
+});
+
+test("hiding comments while an async comment post is in flight keeps comments hidden when the post finishes", async ({ page, viewer }) => {
+  await viewer.open("comment-anchors", { platform: "desktop" });
+  await command(page, "panel-hide");
+  await command(page, "fit");
+
+  // Hold shell.editComments so the user can toggle comments off while posting is still in flight.
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const orig = shell.editComments.bind(shell);
+    window.__postStarted = new Promise((r) => { window.__markPostStarted = r; });
+    window.__releasePost = null;
+    shell.editComments = async (...args) => {
+      window.__markPostStarted();
+      await new Promise((r) => { window.__releasePost = r; });
+      return orig(...args);
+    };
+  });
+
+  await command(page, "comment-selection");
+  const area = page.locator("#comment-float .comment-box textarea");
+  await expect(area).toBeVisible();
+  await area.fill("Posted while toggling off");
+  await page.locator("#comment-float").getByRole("button", { name: "Post" }).click();
+  await page.evaluate(() => window.__postStarted);
+
+  // User turns comments off while the post is still in flight.
+  const toggleBtn = page.locator("#viewer-comments");
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#canvas g.comment-marks")).toHaveCount(0);
+
+  // Release the in-flight editComments call and confirm the completion callback does NOT re-enable comments.
+  await page.evaluate(() => window.__releasePost());
+  await expect.poll(async () => (await viewer.calls("editComments")).length).toBe(1);
+  await page.waitForTimeout(150);
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-comment-marks"))).toBe(false);
+  await expect(page.locator("#canvas g.comment-marks")).toHaveCount(0);
+  await expect(page.locator(".comment-floats")).toBeHidden();
+});

@@ -98,7 +98,10 @@ let lastSolved = null;
  */
 function solvedBy(request, read, answer) {
   restorePreviewTexts(answer.document, null, answer.files, read.files);
-  lastSolved = { request: { ...request, files: read.files }, written: answer.files ?? {}, copy: answer.copy };
+  const solvedRequest = { ...request, files: read.files };
+  if (typeof answer.document?.file === "string") solvedRequest.file = answer.document.file;
+  else delete solvedRequest.file;
+  lastSolved = { request: solvedRequest, written: answer.files ?? {}, copy: answer.copy };
   return answer;
 }
 
@@ -1901,6 +1904,10 @@ function imageRequest(shown, preview) {
   const request = own ?? (solved
     ? { ...lastSolved.request, files: { ...lastSolved.request.files, ...lastSolved.written } }
     : null);
+  if (request && solved) {
+    if (typeof shown?.file === "string") request.file = shown.file;
+    else delete request.file;
+  }
   const worker = own ? candidates.get(shown) ?? core : solved ? core : null;
   if (!request || !worker) throw new Error("This document was not loaded in this page. Reopen the file and export again.");
   return { request, worker };

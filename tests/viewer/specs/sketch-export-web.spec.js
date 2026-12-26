@@ -345,3 +345,71 @@ C1 out 0 1u
   expect(cropPng.blue).toBeGreaterThan(20);
   expect(cropPng.red).toBe(0);
 });
+
+test("multi-file Solve All preview exports levels from included files after clearing per-file request scope", async ({ page }) => {
+  test.setTimeout(120000);
+  const topText = `* multi-solve-all
+* @RNL(type="header") { @VERSION("0.4") }
+.include sub.inc
+V1 in 0 DC 1
+X1 in out sub
+* @RNL {
+*   #V1 @PLACE(0, 0);
+*   #X1 @PLACE(12, 0);
+* }
+.end
+`;
+  const subText = `.subckt sub a b
+R1 a b 1k
+R2 b 0 2k
+* @RNL(type="comment", id="sub-red", anchor="#R1", layer="red", text="Subcircuit note") {
+*   @LINE(cap="round", join="round") {(-1, 2) (2, 2)};
+* }
+.ends sub
+`;
+  await page.route("https://rich-netlist.github.io/rnl-packages/**", (route) => route.abort());
+  await page.route("**/multi-preview/top.sp", (route) => route.fulfill({ contentType: "text/plain", body: topText }));
+  await page.route("**/multi-preview/sub.inc", (route) => route.fulfill({ contentType: "text/plain", body: subText }));
+
+  const topUrl = `${process.env.RNL_WEB_URL}/multi-preview/top.sp`;
+  await page.goto(`${process.env.RNL_WEB_URL}/?url=${encodeURIComponent(topUrl)}`);
+  await page.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"));
+  expect(await page.evaluate(() => ({ file: window.viewer.doc.file, count: window.viewer.doc.outline?.files?.length ?? 0 })))
+    .toEqual({ file: "top.sp", count: 2 });
+
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    shell.agentPath = async (p) => p;
+    shell.agentChoose = () => {};
+    shell.agentChosen = () => ({ used: true, exists: null });
+    window.viewer.command("solve-all");
+  });
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"), null, { timeout: 90000 });
+
+  // Whole-document Solve All preview clears doc.file and exposes subcircuit level `sub` from `sub.inc`.
+  const subIndex = await page.evaluate(() => ({
+    file: window.viewer.doc.file ?? null,
+    sub: window.viewer.doc.levels.findIndex((l) => l.title === "sub"),
+  }));
+  expect(subIndex.file).toBeNull();
+  expect(subIndex.sub).toBeGreaterThan(0);
+
+  await page.evaluate(async (idx) => {
+    const { enterRoot } = await import("./subcircuits.js");
+    await enterRoot(idx, { here: true });
+  }, subIndex.sub);
+  expect(await page.evaluate(async () => ({
+    preview: (await import("./solve.js")).previewShown(),
+    file: window.viewer.doc.file ?? null,
+    title: window.viewer.doc.levels[window.viewer.level].title,
+  }))).toEqual({ preview: true, file: null, title: "sub" });
+
+  const subSvg = (await runExport(page, "export-svg", { path: "sub-preview.svg" })).bytes.toString();
+  expect(subSvg).toContain('data-comment="sub-red"');
+  expect(subSvg).toContain("#d6334c");
+
+  const subCropPng = await countPixels(page, (await runExport(page, "export-png", {
+    path: "sub-crop.png", comments: true, thread: "sub-red", crop: "context",
+  })).bytes);
+  expect(subCropPng.red).toBeGreaterThan(20);
+});

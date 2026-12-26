@@ -12,7 +12,7 @@ import { inform, modal } from "./dialog.js";
 import { changes } from "./edits.js";
 import { note } from "./editor.js";
 import { currentSource, isLoading } from "./open.js";
-import { previewShown } from "./solve.js";
+import { previewExport } from "./solve.js";
 import { shell } from "./shell.js";
 import { FRAME_STEP, frameSteps, TITLE_ROW, titleRows } from "./frame-layout.js";
 import { current, doc } from "./state.js";
@@ -213,11 +213,15 @@ function commentExportOptions(opts) {
 async function levelSvg(comments, { crop = false } = {}) {
   const choices = overlayChoices();
   const level = doc.levels[current];
+  const preview = previewExport();
   const text = await shell.exportSvg({
     doc, level: current, title: level.title, overlays: overlayOptions(choices),
     ...(comments ? { comments } : {}),
     // the texts applied to the Document shown, and whether it is a solve's preview, which is not what the texts draw
-    source: currentSource(), edits: changes(true), preview: previewShown(),
+    source: currentSource(), edits: changes(true),
+    preview: preview !== null,
+    ...(preview ? { previewFile: preview.file } : {}),
+    ...(preview?.written ? { previewFiles: preview.written } : {}),
   });
   const parsed = new DOMParser().parseFromString(text, "image/svg+xml");
   const svg = parsed.documentElement;

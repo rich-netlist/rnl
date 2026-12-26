@@ -217,11 +217,11 @@ function renderThread(thread, saved, { restoreScroll = false } = {}) {
   }
 }
 
-function openThread({ thread: rootId, threadKey, fromPanel, recordKey }) {
-  if (!commentMarksShown()) setCommentMarks(true);
+function openThread({ thread: rootId, threadKey, fromPanel, recordKey, autoShow = true }) {
   const matches = shownThreads(doc?.levels[current]).filter((t) => t.root.id === rootId
     && (threadKey === undefined || t.key === threadKey));
   if (matches.length !== 1) return;
+  if (autoShow && !commentMarksShown()) setCommentMarks(true);
   const [thread] = matches;
   const id = thread.key;
   const existing = cards.has(id);
@@ -229,12 +229,14 @@ function openThread({ thread: rootId, threadKey, fromPanel, recordKey }) {
     if (!positions.has(scope)) positions.set(scope, new Map());
     const saved = { file: thread.root.file, scroll: 0 };
     positions.get(scope).set(id, saved);
-    renderThread(thread, saved);
+    if (!stack.hidden) renderThread(thread, saved);
   }
-  raise(id);
-  // Pick after the panel has selected the anchor. Keep B and X on the canvas.
-  if (pickSketch(thread, recordKey)) canvas.focus({ preventScroll: true });
-  else if (!existing && !fromPanel && !panelOpen()) cards.get(id).querySelector(".comment-reply-box textarea")?.focus({ preventScroll: true });
+  if (!stack.hidden) {
+    raise(id);
+    // Pick after the panel has selected the anchor. Keep B and X on the canvas.
+    if (pickSketch(thread, recordKey)) canvas.focus({ preventScroll: true });
+    else if (!existing && !fromPanel && !panelOpen()) cards.get(id).querySelector(".comment-reply-box textarea")?.focus({ preventScroll: true });
+  }
 }
 
 function openNew(about, object) {
@@ -249,8 +251,8 @@ function openNew(about, object) {
     post: async (text) => {
       const done = await addComment(made.card, draft, text);
       if (!done) return false;
-      if (cards.get(null) === card) close(null);
-      openThread({ thread: done.id, threadKey: postedThreadKey(done) });
+      if (cards.get(null) === card) close(null, !stack.hidden);
+      openThread({ thread: done.id, threadKey: postedThreadKey(done), autoShow: false });
       return true;
     },
   });

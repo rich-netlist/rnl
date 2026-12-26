@@ -218,7 +218,7 @@
  *   with `refused` when the shell refuses to open the library, such as the local program for a folder it names.
  * @property {(json: object, name: string) => Source} [sourceFromManifestJson] Web: the source of a manifest a file gave.
  * @property {(name: string, text: string) => Promise<void>} [saveManifest] Web: download a manifest of links.
- * @property {(request: { doc: object, level: number, title: string, overlays: object, comments?: object, source: Source, edits: Object<string, string>, preview?: boolean }) => Promise<string>} [exportSvg]
+ * @property {(request: { doc: object, level: number, title: string, overlays: object, comments?: object, source: Source, edits: Object<string, string>, preview?: boolean, previewFile?: string | null, previewFiles?: Edits }) => Promise<string>} [exportSvg]
  *   File > Export Image (export-image.js): the core's SVG of `levels[level]` of `doc`, the Document
  *   shown, with `overlays` (rnl_view::OverlayOptions) and optional `comments` (rnl_view::review), built again from what `doc` was built from; when `preview`
  *   is true, `doc` is a solve's preview, built from the files the solve wrote, which the shell that solved holds.

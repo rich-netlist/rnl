@@ -434,13 +434,17 @@ function paintSketchDraft() {
 
 function paintDraft() {
   const level = doc?.levels[current];
+  if (!shown || !draft || !draftSvg || !level) {
+    draftLayer?.remove();
+    draftLayer = null;
+    return;
+  }
   if (draftLayer && draftLayer.parentNode === draftSvg && draftLayer.dataset.mark === JSON.stringify(draft)) {
     scalePoints(draftLayer);
     return;
   }
   draftLayer?.remove();
   draftLayer = null;
-  if (!draft || !draftSvg || !level) return;
   draftLayer = svgElement("g", { class: "comment-marks comment-draft" });
   draftLayer.dataset.mark = JSON.stringify(draft);
   for (const el of markElements(draft, [0, 0], level.scale)) draftLayer.append(el);

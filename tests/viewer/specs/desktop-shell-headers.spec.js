@@ -31,21 +31,24 @@ test("Export Image gives save_image the image's name and kind as headers", async
   expect(recorded).toEqual([{ command: "save_image", args: { bytes: 3 }, options: { headers: { name: "amp%201.png", kind: "png" } } }]);
 });
 
-test("Export Image tells export_svg whether the document shown is a solve's preview and forwards comment options", async ({ page, viewer }) => {
+test("Export Image tells export_svg whether the document shown is a solve's preview and forwards comment and preview options", async ({ page, viewer }) => {
   const comments = { status: "open", hidden_layers: ["blue"], dark: true, paper: "#18181c", recolor_base: false };
+  const previewFiles = { "amp.sp": "* solved with new comment\n.end\n" };
   const recorded = await calls(page, viewer, { export_svg: "<svg/>" }, async (desktop) => {
-    const request = { level: 0, title: "amp", overlays: {}, source: { path: "C:/w/amp.sp" }, edits: null };
-    await desktop.exportSvg({ ...request, preview: true });
+    const request = { level: 0, title: "amp", overlays: {}, source: { path: "C:/w/amp.sp", view: "sub.inc" }, edits: null };
+    await desktop.exportSvg({ ...request, preview: true, previewFile: null });
+    await desktop.exportSvg({ ...request, preview: true, previewFile: "sub.inc", previewFiles: { "amp.sp": "* solved with new comment\n.end\n" } });
     await desktop.exportSvg(request);
     await desktop.exportSvg({
       ...request,
       comments: { status: "open", hidden_layers: ["blue"], dark: true, paper: "#18181c", recolor_base: false },
     });
   });
-  expect(recorded.map((c) => [c.command, c.args.preview, c.args.path, c.args.comments ?? null])).toEqual([
-    ["export_svg", true, "C:/w/amp.sp", null],
-    ["export_svg", false, "C:/w/amp.sp", null],
-    ["export_svg", false, "C:/w/amp.sp", comments],
+  expect(recorded.map((c) => [c.command, c.args.preview, c.args.path, c.args.file, c.args.previewFiles ?? null, c.args.comments ?? null])).toEqual([
+    ["export_svg", true, "C:/w/amp.sp", null, null, null],
+    ["export_svg", true, "C:/w/amp.sp", "sub.inc", previewFiles, null],
+    ["export_svg", false, "C:/w/amp.sp", "sub.inc", null, null],
+    ["export_svg", false, "C:/w/amp.sp", "sub.inc", null, comments],
   ]);
 });
 
