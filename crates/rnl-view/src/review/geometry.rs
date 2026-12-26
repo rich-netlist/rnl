@@ -59,7 +59,7 @@ fn bezier_extrema(p: &[Point], mut add: impl FnMut(Point)) {
     }
 }
 
-fn ellipses(m: &CommentMark, mut visit: impl FnMut(Point, Point)) {
+pub(super) fn ellipses(m: &CommentMark, mut visit: impl FnMut(Point, Point)) {
     let p = &m.points;
     if m.kind == "CIRCLE" {
         if let Some(r) = number(m, "radius") {
@@ -79,10 +79,19 @@ fn ellipses(m: &CommentMark, mut visit: impl FnMut(Point, Point)) {
     }
 }
 
+// Treat nearly collinear decimal coordinates as a straight segment, as on the canvas.
+pub(super) fn arc_circle(a: Point, b: Point, c: Point) -> Option<((f64, f64), f64)> {
+    let det = 2. * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    rnl_render::circle3(a.into(), b.into(), c.into())
+}
+
 fn arc(p: &[Point], samples: usize, mut add: impl FnMut(Point)) {
     let [a, b, c, ..] = p else { return };
     add(*a);
-    if let Some(((x, y), r)) = rnl_render::circle3((*a).into(), (*b).into(), (*c).into()) {
+    if let Some(((x, y), r)) = arc_circle(*a, *b, *c) {
         let angle = |p: Point| libm::atan2(p[1] - y, p[0] - x);
         let start = angle(*a);
         let mut sweep = (angle(*c) - start).rem_euclid(TAU);

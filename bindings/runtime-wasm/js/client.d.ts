@@ -39,6 +39,7 @@ export type {
   Commented,
   CommentFilter,
   CommentPicture,
+  CommentStatus,
   CommentSummary,
   CommentSvg,
   Document,

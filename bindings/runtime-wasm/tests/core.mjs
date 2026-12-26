@@ -1000,6 +1000,92 @@ test("cold buildFile with include_std on a subcircuit unit and deep language con
   }
 });
 
+test("comment exports and rejected pictures preserve deferred drawings and file spans", async () => {
+  const worker = startCore();
+  const entry = "/w/top.sp";
+  const source = { entry, files: { [entry]: "* top\nR1 a b 1k\n.end\n" }, primitives: true, lazy_unplaced: true };
+  const other = { ...source, files: { [entry]: "* top\nC2 a b 2p\n.end\n" }, cache: true, forget: true };
+  const asked = { drawings: { level: 0, items: [0], names: ["R1"] } };
+  try {
+    for (const api of [core, worker]) {
+      await api.build(source);
+      const drawn = await api.drawings(asked);
+      assert.ok(drawn[0].primitives);
+      const pending = { ...source, file: "top.sp", cache: true, spans: false };
+      await api.buildFile(pending);
+      for (const file of [undefined, "top.sp"]) {
+        const input = { ...other, file, spans: false };
+        await api.commentSvg(input, { status: "all" });
+        for (const comments of [{ crop: "context" }, { paper: "invalid" }]) {
+          await assert.rejects(async () => api.commentSvg(input, comments), /crop|paper/);
+          await assert.rejects(async () => api.build({ ...input, comments }), /crop|paper/);
+        }
+        assert.deepEqual(await api.drawings(asked), drawn);
+      }
+      const request = { ...source, rest_of: "top.sp" };
+      const rest = api === core ? core.respond(request).rest : await worker.restOf(request);
+      assert.ok(rest.spans.length > 0);
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
+test("build and single-file export layer thread badges between usage and current overlays", async () => {
+  const worker = startCore();
+  const entry = "/w/top.sp";
+  const source = `* top
+.include cell.inc
+* @RNL(type="comment", scope="cell", id="answer", reply="parent", status="resolved", text="Done") {}
+.end
+`;
+  const cell = `.subckt cell a b
+R1 a b 1k
+* @RNL { #R1 @PLACE(0,0); #R1:1 @CURRENT("in") }
+* @RNL(type="comment", id="parent", layer="red", anchor="#R1") { (0,0) @CIRCLE(radius=0.5) }
+* @RNL(type="comment", id="sketch", layer="bias-check") { @LINE {(-3,-2) (4,2)} }
+.ends cell
+`;
+  const overlays = { usages: "all", currents: true };
+  const request = { entry, files: { [entry]: source, "/w/cell.inc": cell }, overlays };
+  const comments = { level: "cell", status: "resolved", dark: true, paper: "#18181c", recolor_base: false };
+  try {
+    for (const api of [core, worker]) {
+      for (const file of [undefined, "cell.inc"]) {
+        const input = { ...request, file, cache: true, lazy_unplaced: !!file };
+        const build = (opts) => file ? api.buildFile(opts) : api.build(opts);
+        const level = (doc) => doc.levels.find((l) => l.title === "cell");
+        const base = level(await build(input)).svg;
+        const svg = level(await build({ ...input, comments })).svg;
+        const [image] = await api.commentSvg(input, comments);
+        assert.equal(image.svg, svg);
+        assert.equal((await api.commentSvg({ ...input, comments }))[0].svg, svg);
+        assert.equal((await api.commentSvg({ ...input, comments: { typo: true } }, comments))[0].svg, svg);
+        assert.ok(svg.indexOf("usage-overlays") >= 0);
+        assert.ok(svg.indexOf("usage-overlays") < svg.indexOf("comment-marks"));
+        assert.ok(svg.indexOf("comment-marks") < svg.indexOf("current-overlays"));
+        assert.match(svg, /class="comment-badge resolved" data-thread="parent"/);
+        assert.match(svg, /stroke="#18181c"/);
+        assert.match(svg, /fill="#ff6b7f"/);
+        assert.match(svg, />2<\/text>/);
+        assert.doesNotMatch(svg, /data-comment="sketch"/);
+        const hidden = { ...comments, status: "open", hidden_layers: ["default"] };
+        assert.equal(level(await build({ ...input, comments: hidden })).svg, base);
+        assert.equal((await api.commentSvg(input, hidden))[0].svg, base);
+        assert.equal(level(await build(input)).svg, base);
+        const crop = { ...comments, id: "sketch", status: "all", crop: "context" };
+        assert.equal(level(await build({ ...input, comments: crop })).svg, (await api.commentSvg(input, crop))[0].svg);
+        for (const invalid of [{ id: "missing" }, { crop: "context" }, { status: "other" }, { paper: "red" }, { typo: true }]) {
+          await assert.rejects(async () => build({ ...input, comments: invalid }));
+          await assert.rejects(async () => api.commentSvg(input, invalid));
+        }
+      }
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
 test("a layer and its strokes are updated together and inspected on demand", async () => {
   const worker = startCore();
   try {
@@ -1028,7 +1114,7 @@ test("a layer and its strokes are updated together and inspected on demand", asy
       const [image] = await api.commentSvg(input, { id, crop: "context", dark: true });
       assert.match(image.svg, /data-layer="blue"/);
       assert.match(image.svg, /#3bc9db/);
-      assert.match(image.svg, /class="comment-number"><rect [^>]+fill="#17191d"/);
+      assert.match(image.svg, /class="comment-badge"[^>]*><path [^>]+stroke="#17191d"/);
       assert.deepEqual(await api.commentSummary(input, { layer: "red" }), []);
       await assert.rejects(async () => api.commentSvg(input, { id: "missing", crop: "context" }), /no comment matches/);
     }

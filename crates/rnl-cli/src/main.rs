@@ -125,7 +125,8 @@ render options:
   --skip-empty        do not write an SVG or PNG for levels with no drawn items, wires, shapes,
                       annotations or texts (or selected comments / enabled flylines)
 render options for inspection (all disabled by default):
-  --comments          overlay numbered comment marks
+  --comments          overlay comment marks and thread counts
+  --comment-status open|resolved|all  overlay threads by status (default: all)
   --comment ID        draw only this comment; --crop context frames its marks and anchor
   --layer NAME        overlay this comment layer (default, red, orange, blue, green or a custom name)
   --dark              use dark paper for a comment overlay
@@ -434,6 +435,16 @@ fn parse_args() -> Result<Args, Said> {
         match a.as_str() {
             "--summary" => review.summary = true,
             "--comments" => review.marks = true,
+            "--comment-status" => {
+                use rnl_view::review::CommentStatus;
+                review.filter.status = Some(match it.next().as_deref() {
+                    Some("open") => CommentStatus::Open,
+                    Some("resolved") => CommentStatus::Resolved,
+                    Some("all") => CommentStatus::All,
+                    _ => return Err(needs("--comment-status takes open, resolved or all")),
+                });
+                review.marks = true;
+            }
             "--dark" => review.dark = true,
             "--comment" | "--id" => review.filter.id = Some(it.next().ok_or_else(|| needs("give a comment id"))?),
             "--layer" if command != "comment" => {
@@ -583,7 +594,7 @@ fn parse_args() -> Result<Args, Said> {
                 "render",
             ],
             "--summary" | "--id" => &["comments"],
-            "--comments" | "--comment" | "--crop" | "--dark" => &["render"],
+            "--comments" | "--comment-status" | "--comment" | "--crop" | "--dark" => &["render"],
             "--layer" => &["comment", "comments", "render"],
             "--source" | "--host" => &["comments", "render"],
             "--parts" => &["snapshot"],
@@ -736,7 +747,7 @@ fn parse_args() -> Result<Args, Said> {
     review.filter.level = level.clone();
     review.marks |= review.filter.id.is_some() || review.filter.layer.is_some() || review.filter.source.is_some();
     if review.dark && !review.marks {
-        return Err(needs("--dark needs --comments, --comment or --layer"));
+        return Err(needs("--dark needs --comments, --comment-status, --comment or --layer"));
     }
     Ok(Args {
         review,
