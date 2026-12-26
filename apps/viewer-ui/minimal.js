@@ -3,6 +3,7 @@ import { canvasPath, canvasToolbar, paintCanvasPath, stopCanvasGestures } from "
 import { command, isChecked, setCheck } from "./commands.js";
 import { clearLevelComments, isCommentBusy } from "./comment-actions.js";
 import { TRASH } from "./comment-card.js";
+import { commentMarksShown } from "./comment-marks.js";
 import { hasSketchDrafts, sketchState } from "./comment-sketch.js";
 import { decide, inform, modal } from "./dialog.js";
 import { gridState } from "./grid.js";
@@ -13,7 +14,6 @@ import { current, doc } from "./state.js";
 import { groupsVisible, overlayChoices, toggleGroups } from "./usages.js";
 import { $, svgElement } from "./util.js";
 
-const COMMENT_BUBBLE = "M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 13 11.5H7l-3.5 2.5v-2.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5z";
 const MARK_TOOLS = [
   ["comment-rectangle", () => m("Rectangle"), "R", "M2.5 4h11v8h-11z"],
   ["comment-arrow", () => m("Arrow"), "A", "M3 13L13 3M7.5 3H13v5.5"],
@@ -21,6 +21,16 @@ const MARK_TOOLS = [
 ];
 const ALL_COMMENT_TOOLS = new Set(["comment-pen", "comment-eraser", ...MARK_TOOLS.map(([id]) => id)]);
 const toolLabel = (label, key) => m`${label} (${key})`;
+
+function drawMarkIcon() {
+  const icon = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+  const stroke = { fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
+  icon.append(
+    svgElement("rect", { x: 1.5, y: 2.5, width: 8.5, height: 6.5, rx: 1, "stroke-dasharray": "2 1.5", ...stroke }),
+    svgElement("path", { d: "M9 9l5 5M14 10.5V14h-3.5", ...stroke }),
+  );
+  return icon;
+}
 
 function toolIcon(drawing) {
   const icon = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
@@ -65,6 +75,7 @@ function addControls() {
     isUsagesShown: () => overlayChoices().usages,
     isGroupsShown: groupsVisible,
     isCurrentsShown: () => overlayChoices().currents,
+    isCommentsShown: commentMarksShown,
     extra,
   });
   if (shell.panel) {
@@ -79,7 +90,7 @@ function addControls() {
     trigger.setAttribute("aria-expanded", "false");
     trigger.setAttribute("aria-controls", "minimal-comment-flyout");
     trigger.setAttribute("aria-pressed", "false");
-    trigger.append(toolIcon(COMMENT_BUBBLE));
+    trigger.append(drawMarkIcon());
 
     const flyout = document.createElement("div");
     flyout.id = "minimal-comment-flyout";

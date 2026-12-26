@@ -658,11 +658,19 @@ export default {
   fileChanges: (since) => invoke("file_changes", { since }),
   // File > Export Image: the core draws the level again, with the overlays, from what the document shown was built from
   // (a solve's preview: from the files the solve wrote)
-  exportSvg: async ({ level, title, overlays, source, edits, preview }) => {
+  exportSvg: async ({ level, title, overlays, comments, source, edits, preview, previewFile, previewFiles }) => {
     await flushSettings();
     await poolReady;
-    return invoke("export_svg", { ...readingArgs(source, edits), level, title, overlays, preview: preview === true,
-      file: source.view ?? null });
+    return invoke("export_svg", {
+      ...readingArgs(source, edits),
+      level,
+      title,
+      overlays,
+      ...(comments ? { comments } : {}),
+      preview: preview === true,
+      ...(previewFiles ? { previewFiles } : {}),
+      file: preview === true ? (previewFile ?? null) : (source.view ?? null),
+    });
   },
   async saveImage(name, blob, kind) {
     const to = choice.take();

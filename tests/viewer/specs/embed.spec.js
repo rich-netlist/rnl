@@ -152,7 +152,7 @@ test("URL open fills the iframe, hides all chrome and provides working controls"
   await expect(frame.locator("#canvas > svg")).toBeVisible();
   await expect(frame.locator("#embed-path")).toBeHidden();
   expect(await frame.locator("#canvas").boundingBox()).toMatchObject({ width: 900, height: 600 });
-  await expect(frame.locator(".embed-toolbar button")).toHaveCount(8);
+  await expect(frame.locator(".embed-toolbar button")).toHaveCount(9);
   expect(await frame.locator(".embed-toolbar button").evaluateAll((bs) => bs.map((b) => b.id))).toEqual([
     "embed-fit",
     "embed-zoom-in",
@@ -162,6 +162,7 @@ test("URL open fills the iframe, hides all chrome and provides working controls"
     "embed-usages",
     "embed-groups",
     "embed-currents",
+    "embed-comments",
   ]);
   await expect(frame.locator(".embed-toolbar .toolbar-sep")).toHaveCount(1);
   await expect(frame.locator(".minimal-toolbar")).toHaveCount(0);
@@ -1075,6 +1076,7 @@ test("embed 8-button toolbar toggles grid/usages/groups/currents with shortcuts,
       "usages-shown": true,
       "groups-shown": true,
       "currents-shown": true,
+      "comment-marks-shown": false,
     },
   });
   await openUsageCurrent(page);
@@ -1084,10 +1086,13 @@ test("embed 8-button toolbar toggles grid/usages/groups/currents with shortcuts,
   const usagesBtn = frame.locator("#embed-usages");
   const groupsBtn = frame.locator("#embed-groups");
   const currentsBtn = frame.locator("#embed-currents");
+  const commentsBtn = frame.locator("#embed-comments");
 
   for (const btn of [gridBtn, bgBtn, usagesBtn, groupsBtn, currentsBtn]) {
     await expect(btn).toHaveAttribute("aria-pressed", "false");
   }
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(commentsBtn).toHaveAttribute("title", "Show comments");
 
   // Click grid on light canvas under dark OS -> light active highlight (#e3edf8 / #14345c), then toggle off via G shortcut.
   await gridBtn.click();
@@ -1161,12 +1166,27 @@ test("embed 8-button toolbar toggles grid/usages/groups/currents with shortcuts,
   await expect(groupsBtn).toHaveAttribute("aria-pressed", "false");
   await expect(frames(frame)).toHaveCount(0);
 
+  // Comments toggle hides and restores comment marks ephemerally without writing localStorage.
+  await send(page, {
+    type: "open",
+    name: "embed-comments.sp",
+    text: '* embed-comments\n* @RNL(type="header") { @VERSION("0.4") }\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n* @RNL(type="comment", id="c1", anchor="#R1", text="Note") { @LINE {(0, 1) (2, 1)}; }\n.end\n',
+  });
+  await waitMessage(page, "loaded", 3);
+  await expect(frame.locator("#canvas g.comment-marks > g.comment")).toHaveCount(1);
+  await commentsBtn.click();
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(frame.locator("#canvas g.comment-marks")).toHaveCount(0);
+  await commentsBtn.click();
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(frame.locator("#canvas g.comment-marks > g.comment")).toHaveCount(1);
+
   // Every toolbar click and shortcut stays strictly ephemeral (zero localStorage reads or writes).
   expect(await frame.evaluate(() => window.storageCalls)).toEqual([]);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) === window.storedBefore)).toBe(true);
 });
 
-test("short embeds (<= 180px) lay out all 8 toolbar buttons horizontally with a vertical separator", async ({ page, browserName }) => {
+test("short embeds (<= 180px) lay out all 9 toolbar buttons horizontally with a vertical separator", async ({ page, browserName }) => {
   const frame = await start(page, { url: rc });
   await waitMessage(page, "loaded");
   await page.locator("#viewer").evaluate((el) => {
@@ -1185,7 +1205,7 @@ test("short embeds (<= 180px) lay out all 8 toolbar buttons horizontally with a 
     const r = b.getBoundingClientRect();
     return { id: b.id, top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
   }));
-  expect(boxes).toHaveLength(8);
+  expect(boxes).toHaveLength(9);
   expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
   for (const box of boxes) expect(box).toMatchObject({ width: 28, height: 28 });
   await screenshot(page, "embed-short-180.png", browserName);

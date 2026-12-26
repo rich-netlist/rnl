@@ -658,6 +658,7 @@ body[data-background="dark"] .sketch-done:not(:disabled) { color: #111317; }
 .comment-marks.comment-draft path, .comment-marks.comment-draft rect, .comment-marks.comment-draft circle { stroke-dasharray: 5 3; stroke-width: 2px; }
 .comment-marks.comment-draft path.head, .comment-marks.comment-draft .comment-point path { stroke-dasharray: none; }
 .comment-floats { position: absolute; inset: 0; z-index: 30; pointer-events: none; }
+.comment-floats[hidden] { display: none; }
 .comment-float { position: absolute; pointer-events: auto; width: 300px; max-width: calc(100% - 16px); max-height: calc(100% - 16px); overflow: auto; cursor: default; }
 .comment-float > .comment-card { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--card-accent); border-color: var(--card-accent); }
 .comment-float .comment-card-top, .comment-float .composer-head { cursor: move; touch-action: none; }
@@ -2618,7 +2619,7 @@ body.viewer-minimal:not(.embed) > .statusbar {
 }
 .viewer-minimal #solve-status { order: -1; margin-right: auto; pointer-events: auto; }
 
-@media (max-height: 390px) {
+@media (max-height: 430px) {
   #app.minimal .canvas-toolbar {
     flex-direction: row;
     flex-wrap: wrap;
@@ -2678,7 +2679,7 @@ body.viewer-panel .minimal-comment-sep { width: 1px; height: 18px; background: v
 body.viewer-panel .minimal-comment-clear:hover:not(:disabled),
 body.viewer-panel .minimal-comment-clear:focus-visible:not(:disabled) { color: var(--error); }
 body.viewer-panel .minimal-comment-flyout[hidden] { display: none; }
-@media (max-height: 390px) {
+@media (max-height: 430px) {
   body.viewer-panel .minimal-comment-flyout { top: calc(100% + 4px); right: 0; }
   body.viewer-panel :is(.sketch-toolbar, .comment-tool-hint) { top: auto; bottom: 8px; }
 }
@@ -2741,7 +2742,7 @@ body.viewer-panel .panel-sync-popover {
   line-height: 1.4;
 }
 body.viewer-panel[data-background="dark"] .panel-sync-popover { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
-@media (max-height: 390px) {
+@media (max-height: 430px) {
   body.viewer-panel .panel-sync-popover { top: calc(100% + 8px); bottom: auto; right: 0; }
 }
 body.viewer-panel .panel-sync-popover[hidden] { display: none; }

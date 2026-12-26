@@ -61,6 +61,28 @@ export function previewShown() {
   return shown !== null && doc === shown.doc;
 }
 
+/**
+ * Export scope and updated preview files for the active solve preview, or null when not showing a preview.
+ * `file` matches the preview Document's per-file scope (`null` for whole-document Solve All previews).
+ * `written` carries the preview's current non-builtin file texts when comments were written during preview,
+ * so the desktop host overlays solved layouts + new comments above `solves.written()` without clobbering
+ * solved layouts with unsolved editor buffers.
+ */
+export function previewExport() {
+  if (!previewShown()) return null;
+  const file = typeof shown.doc.file === "string" ? shown.doc.file : null;
+  let written = null;
+  if (shown.commentsChanged) {
+    written = {};
+    for (const f of shown.doc.files ?? []) {
+      if (typeof f.path === "string" && !f.path.startsWith("<") && typeof f.text === "string") {
+        written[f.path] = f.text;
+      }
+    }
+  }
+  return { file, written };
+}
+
 /** Whether `d` is the Document of the preview of a solve. */
 export const isPreview = (d) => shown !== null && d === shown.doc;
 

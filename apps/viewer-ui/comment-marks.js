@@ -228,6 +228,7 @@ export function positionLink(id) {
   item.link = null;
   if (!item.place || !layer || !projection) return;
   const { card, place: { x, y, box } } = item;
+  if (!card.offsetWidth && !card.offsetHeight) return;
   const { k, x: vx, y: vy } = projection;
   const left = vx + card.offsetLeft / k, top = vy + card.offsetTop / k;
   const a = clamp(x, left, left + card.offsetWidth / k);
@@ -276,7 +277,10 @@ export function paintCommentMarks(svg, view = null) {
     layer?.remove();
     layer = null;
     for (const item of floating.values()) {
+      item.highlight?.remove();
+      item.highlight = null;
       item.link?.remove();
+      item.link = null;
       item.place = null;
     }
     drawn = null;
@@ -386,7 +390,7 @@ function paintSketchDraft() {
   sketchDraftLayer = null;
   sketchLiveLayer?.remove();
   sketchLiveLayer = null;
-  if (!draftSvg || !level) return;
+  if (!draftSvg || !level || !shown) return;
 
   const state = sketchState();
   const erasing = sketchPreview?.kind === "eraser";
@@ -430,13 +434,17 @@ function paintSketchDraft() {
 
 function paintDraft() {
   const level = doc?.levels[current];
+  if (!shown || !draft || !draftSvg || !level) {
+    draftLayer?.remove();
+    draftLayer = null;
+    return;
+  }
   if (draftLayer && draftLayer.parentNode === draftSvg && draftLayer.dataset.mark === JSON.stringify(draft)) {
     scalePoints(draftLayer);
     return;
   }
   draftLayer?.remove();
   draftLayer = null;
-  if (!draft || !draftSvg || !level) return;
   draftLayer = svgElement("g", { class: "comment-marks comment-draft" });
   draftLayer.dataset.mark = JSON.stringify(draft);
   for (const el of markElements(draft, [0, 0], level.scale)) draftLayer.append(el);

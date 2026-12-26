@@ -29,11 +29,12 @@ test("minimal mode opens from View or M and restores the panel that was shown", 
     "minimal-usages",
     "minimal-groups",
     "minimal-currents",
+    "minimal-comments",
     "minimal-full",
   ]);
   await expect(page.locator(".minimal-toolbar .toolbar-sep")).toHaveCount(2);
 
-  // Toggle grid, usages, groups, and current directions directly from the minimal toolbar.
+  // Toggle grid, usages, groups, current directions, and comments directly from the minimal toolbar.
   for (const id of ["minimal-grid", "minimal-usages", "minimal-groups", "minimal-currents"]) {
     const btn = page.locator(`#${id}`);
     await expect(btn).toHaveAttribute("aria-pressed", "false");
@@ -42,6 +43,14 @@ test("minimal mode opens from View or M and restores the panel that was shown", 
     await btn.click();
     await expect(btn).toHaveAttribute("aria-pressed", "false");
   }
+  const commentsBtn = page.locator("#minimal-comments");
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "true");
+  await commentsBtn.click();
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-comment-marks"))).toBe(false);
+  await commentsBtn.click();
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-comment-marks"))).toBe(true);
   const size = await page.locator("#canvas").boundingBox();
   expect(size).toMatchObject({ x: 0, y: 0, ...page.viewportSize() });
   expect(await page.evaluate(() => window.viewer.checked("toggle-minimal"))).toBe(true);

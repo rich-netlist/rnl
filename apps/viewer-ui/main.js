@@ -38,7 +38,7 @@ import { startSolvePanel } from "./solve.js";
 import { finishStartup, revealViewer, stylesReady } from "./startup.js";
 import { current, doc, path, selected } from "./state.js";
 import { renderUnplaced } from "./unplaced.js";
-import { startCommentMarks } from "./comment-marks.js";
+import { commentMarksShown, startCommentMarks } from "./comment-marks.js";
 import { startComments } from "./comments.js";
 import { startCommentActions } from "./comment-actions.js";
 import "./comment-float.js";
@@ -110,6 +110,7 @@ async function start() {
       isUsagesShown: () => overlayChoices().usages,
       isGroupsShown: groupsVisible,
       isCurrentsShown: () => overlayChoices().currents,
+      isCommentsShown: commentMarksShown,
       isMinimalOn: isMinimal,
     }));
   }

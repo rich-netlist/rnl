@@ -100,5 +100,6 @@ export function addNetLabels(svg, document, level, dark) {
     text.setAttribute("y", String(l.y));
     g.append(text);
   }
-  svg.append(g);
+  const before = [...svg.children].find((el) => el.classList.contains("comment-marks") || el.classList.contains("current-overlays")) ?? null;
+  svg.insertBefore(g, before);
 }

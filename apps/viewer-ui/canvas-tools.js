@@ -49,7 +49,7 @@ function toolbarButton(prefix, { id, label, d, solid, icon, action }) {
 }
 
 /**
- * Shared 8-button + separator floating canvas toolbar used by full viewer, web embed, minimal mode,
+ * Shared 9-button + separator floating canvas toolbar used by full viewer, web embed, minimal mode,
  * and the ephemeral sidebar panel. Optional `extra` buttons are appended after a second separator.
  */
 export function canvasToolbar(prefix, {
@@ -60,10 +60,12 @@ export function canvasToolbar(prefix, {
   onToggleUsages = null,
   onToggleGroups = null,
   onToggleCurrents = null,
+  onToggleComments = null,
   isGridShown = null,
   isUsagesShown = null,
   isGroupsShown = null,
   isCurrentsShown = null,
+  isCommentsShown = null,
   extra = [],
 } = {}) {
   const toolbar = document.createElement("div");
@@ -133,6 +135,27 @@ export function canvasToolbar(prefix, {
       solid: "M6 4.5 11.5 8 6 11.5z",
       action: () => (onToggleCurrents ? onToggleCurrents() : onCommand?.("toggle-currents")),
     },
+    {
+      id: "comments",
+      label: m("Show comments"),
+      icon: () => {
+        const svg = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+        svg.append(
+          svgElement("path", {
+            d: "M2.5 2.5h11a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5H7.2L4 14.2V12H2.5A1.5 1.5 0 0 1 1 10.5V4a1.5 1.5 0 0 1 1.5-1.5z",
+            fill: "none", stroke: "currentColor", "stroke-width": 1.4,
+            "stroke-linecap": "round", "stroke-linejoin": "round",
+          }),
+          svgElement("path", {
+            d: "M4.5 6h7M4.5 8.8h4.5",
+            fill: "none", stroke: "currentColor", "stroke-width": 1.4,
+            "stroke-linecap": "round",
+          }),
+        );
+        return svg;
+      },
+      action: () => (onToggleComments ? onToggleComments() : onCommand?.("toggle-comment-marks")),
+    },
   ];
 
   for (const item of items) {
@@ -150,6 +173,7 @@ export function canvasToolbar(prefix, {
   const usagesBtn = toolbar.querySelector(`#${prefix}-usages`);
   const groupsBtn = toolbar.querySelector(`#${prefix}-groups`);
   const currentsBtn = toolbar.querySelector(`#${prefix}-currents`);
+  const commentsBtn = toolbar.querySelector(`#${prefix}-comments`);
 
   const syncGrid = () => gridBtn?.setAttribute("aria-pressed", String(Boolean(isGridShown?.())));
   const syncBg = () => bgBtn?.setAttribute("aria-pressed", String(isDark()));
@@ -158,13 +182,16 @@ export function canvasToolbar(prefix, {
     groupsBtn?.setAttribute("aria-pressed", String(Boolean(isGroupsShown?.())));
     currentsBtn?.setAttribute("aria-pressed", String(Boolean(isCurrentsShown?.())));
   };
+  const syncComments = () => commentsBtn?.setAttribute("aria-pressed", String(Boolean(isCommentsShown?.())));
 
   window.addEventListener("grid-changed", syncGrid);
   window.addEventListener("background-colors", syncBg);
   window.addEventListener("overlays-changed", syncOverlays);
+  window.addEventListener("comments-changed", syncComments);
   syncGrid();
   syncBg();
   syncOverlays();
+  syncComments();
   stopCanvasGestures(toolbar);
   return toolbar;
 }
@@ -176,10 +203,12 @@ export function canvasToolbar(prefix, {
 export function viewerToolbar({
   onCommand,
   onToggleGroups,
+  onToggleComments,
   isGridShown,
   isUsagesShown,
   isGroupsShown,
   isCurrentsShown,
+  isCommentsShown,
   isMinimalOn,
 }) {
   const toolbar = canvasToolbar("viewer", {
@@ -187,10 +216,12 @@ export function viewerToolbar({
     persistBackground: true,
     onCommand,
     onToggleGroups,
+    onToggleComments,
     isGridShown,
     isUsagesShown,
     isGroupsShown,
     isCurrentsShown,
+    isCommentsShown,
   });
   const syncMinimal = () => {
     toolbar.hidden = Boolean(isMinimalOn?.());

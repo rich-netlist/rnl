@@ -98,7 +98,10 @@ let lastSolved = null;
  */
 function solvedBy(request, read, answer) {
   restorePreviewTexts(answer.document, null, answer.files, read.files);
-  lastSolved = { request: { ...request, files: read.files }, written: answer.files ?? {}, copy: answer.copy };
+  const solvedRequest = { ...request, files: read.files };
+  if (typeof answer.document?.file === "string") solvedRequest.file = answer.document.file;
+  else delete solvedRequest.file;
+  lastSolved = { request: solvedRequest, written: answer.files ?? {}, copy: answer.copy };
   return answer;
 }
 
@@ -1901,6 +1904,10 @@ function imageRequest(shown, preview) {
   const request = own ?? (solved
     ? { ...lastSolved.request, files: { ...lastSolved.request.files, ...lastSolved.written } }
     : null);
+  if (request && solved) {
+    if (typeof shown?.file === "string") request.file = shown.file;
+    else delete request.file;
+  }
   const worker = own ? candidates.get(shown) ?? core : solved ? core : null;
   if (!request || !worker) throw new Error("This document was not loaded in this page. Reopen the file and export again.");
   return { request, worker };
@@ -2712,14 +2719,25 @@ export default {
     return worker.commentSvg(request, options);
   },
   /**
-   * The SVG of `levels[level]` of `doc`, the Document shown, with `overlays` (File > Export Image):
+   * The SVG of `levels[level]` of `doc`, the Document shown, with `overlays` and optional `comments` (File > Export Image):
    * the core builds its request again, with the files it was built from, on the core that holds it.
    */
-  async exportSvg({ doc: shown, level, title, overlays, preview }) {
+  async exportSvg({ doc: shown, level, title, overlays, comments, preview }) {
     const { request, worker } = imageRequest(shown, preview);
+    if (comments) {
+      const host = shown?.levels?.[level]?.host;
+      const images = await worker.commentSvg(
+        { ...request, lazy_unplaced: false, cache: false, overlays },
+        { ...comments, level: title, ...(typeof host === "number" ? { host } : {}) },
+      );
+      const image = images.find((item) => item.level === title && (typeof host !== "number" || item.host === host))
+        ?? (images.length === 1 ? images[0] : null);
+      if (!image?.svg) throw new Error(`Level ${title} has changed since the document was loaded. Reload or reopen the file and export again.`);
+      return image.svg;
+    }
     // a reading of one file is read again as one
     const built = request.file === undefined ? await worker.build({ ...request, lazy_unplaced: false, overlays })
-      : await worker.buildFile({ ...request, lazy_unplaced: false, overlays });
+      : await worker.buildFile({ ...request, lazy_unplaced: false, cache: false, overlays });
     const svg = built.levels[level]?.title === title ? built.levels[level].svg : null;
     if (!svg) throw new Error(`Level ${title} has changed since the document was loaded. Reload or reopen the file and export again.`);
     return svg;

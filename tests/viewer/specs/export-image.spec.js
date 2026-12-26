@@ -233,42 +233,79 @@ test('the preview of a solve in the browser is exported as it is drawn, from the
   expect(positions(text)).toEqual(positions(drawn));
 });
 
-test('an exported image has none of the comments, whose marks the page draws on a layer of its own', async ({ page }) => {
+test('default exported image follows Show comments (included when on, excluded when toggled off) and orders net labels under comments', async ({ page }) => {
   await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
   await expect(page.locator('#menubar')).toBeVisible();
   const commented = path.join(import.meta.dirname, '..', 'inputs', 'comments-04.sp');
   await page.locator('#file-input').setInputFiles({ name: 'comments-04.sp', mimeType: 'text/plain', buffer: fs.readFileSync(commented) });
   await page.waitForFunction(() => window.viewer.doc && !document.body.classList.contains('busy'));
-  // the web's core reads the comments, and the page draws their marks
   await expect(page.locator('#canvas g.comment-marks > g.comment')).toHaveCount(3);
+  await expect(page.locator('#viewer-comments')).toHaveAttribute('aria-pressed', 'true');
+
+  const countViolet = (bytes) => page.evaluate(async (data) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, image.width, image.height).data;
+    let n = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+      if (b > 180 && r > 80 && r < 160 && g < 110) n++;
+    }
+    return n;
+  }, bytes.toString('base64'));
+
+  // 1. Comments ON (default) + net names ON: exported SVG/PNG include unified core comment marks & badges above net labels.
+  await page.evaluate(() => { window.viewer.command('toggle-net-labels'); });
   for (const command of ['export-svg', 'export-png']) {
     const { bytes } = await exported(page, command);
     if (command === 'export-svg') {
       const text = bytes.toString();
       expect(text.startsWith('<?xml')).toBe(true);
-      expect(text).not.toContain('comment');
+      expect(text).toContain('class="comment-marks"');
+      expect(text).toContain('class="comment-badge"');
+      expect(text).toContain('>tap<');
+      const netIdx = text.indexOf('class="net-labels"');
+      const commentIdx = text.indexOf('class="comment-marks"');
+      expect(netIdx).toBeGreaterThan(-1);
+      expect(commentIdx).toBeGreaterThan(netIdx);
+    } else {
+      expect(bytes.subarray(1, 4).toString()).toBe('PNG');
+      expect(await countViolet(bytes)).toBeGreaterThan(20);
+    }
+  }
+
+  // 2. Toggle comments OFF via the floating toolbar button: exported SVG/PNG exclude all comments.
+  await page.locator('#viewer-comments').click();
+  await expect(page.locator('#viewer-comments')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#canvas g.comment-marks')).toHaveCount(0);
+  for (const command of ['export-svg', 'export-png']) {
+    const { bytes } = await exported(page, command);
+    if (command === 'export-svg') {
+      const text = bytes.toString();
+      expect(text.startsWith('<?xml')).toBe(true);
+      expect(text).not.toContain('comment-marks');
+      expect(text).not.toContain('comment-badge');
       expect(text).not.toContain('>tap<');
     } else {
       expect(bytes.subarray(1, 4).toString()).toBe('PNG');
-      // and no pixel of the comments' colour, which nothing else on this level has
-      const violet = await page.evaluate(async (data) => {
-        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-        const canvas = document.createElement('canvas');
-        canvas.width = image.width;
-        canvas.height = image.height;
-        const context = canvas.getContext('2d');
-        context.drawImage(image, 0, 0);
-        const pixels = context.getImageData(0, 0, image.width, image.height).data;
-        let n = 0;
-        for (let i = 0; i < pixels.length; i += 4) {
-          const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
-          if (b > 180 && r > 80 && r < 160 && g < 110) n++;
-        }
-        return n;
-      }, bytes.toString('base64'));
-      expect(violet).toBe(0);
+      expect(await countViolet(bytes)).toBe(0);
     }
   }
-  // the page's own marks are there still
+
+  // 3. Toggle back ON and verify interactive menu errors show an inform dialog even while comments are enabled.
+  await page.locator('#viewer-comments').click();
   await expect(page.locator('#canvas g.comment-marks > g.comment')).toHaveCount(3);
+  await page.evaluate(async () => {
+    const { shell } = await import('./shell.js');
+    shell.exportSvg = async () => { throw new Error('simulated export failure'); };
+    window.viewer.command('export-svg');
+  });
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('simulated export failure');
+  await dialog.getByRole('button', { name: 'Close' }).click();
 });

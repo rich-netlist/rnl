@@ -2,6 +2,7 @@
 import { setBackground } from "./background.js";
 import { canvasPath, canvasToolbar, paintCanvasPath, stopCanvasGestures } from "./canvas-tools.js";
 import { command, startCommands } from "./commands.js";
+import { commentMarksShown, setCommentMarks } from "./comment-marks.js";
 import { clearDrawing, fit } from "./drawing.js";
 import { resetBuffers } from "./edits.js";
 import { setFlylines } from "./flylines.js";
@@ -162,10 +163,12 @@ function controls() {
     persistBackground: false,
     onCommand: command,
     onToggleGroups: () => showOverlays({ groups: !groupsVisible() }),
+    onToggleComments: () => setCommentMarks(!commentMarksShown(), { persist: false }),
     isGridShown: () => gridState().shown,
     isUsagesShown: () => overlayChoices().usages,
     isGroupsShown: groupsVisible,
     isCurrentsShown: () => overlayChoices().currents,
+    isCommentsShown: commentMarksShown,
   });
   crumbs = canvasPath("embed");
   link = document.createElement("a");

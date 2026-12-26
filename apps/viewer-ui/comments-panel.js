@@ -9,7 +9,7 @@ import { m, setText } from "./i18n.js";
 import { addComment, MAX_WRITE, commentName, setCommentName } from "./comment-actions.js";
 import { command, isChecked } from "./commands.js";
 import { composerCard, handleDeleteCommentKey, isSaveKey, newDraft, popMenu, targetRow, threadCard } from "./comment-card.js";
-import { commentCardOpen, commentMarksShown, focusCommentMarks } from "./comment-marks.js";
+import { commentCardOpen, commentMarksShown, focusCommentMarks, setCommentMarks } from "./comment-marks.js";
 import { cancelSketch, finishSketch, redoSketch, setSketchLayer, setSketchText, sketchState, undoSketch } from "./comment-sketch.js";
 import {
   activeThread, COMMENT_LAYERS, drawnComments, layerVisible, levelKey, MAX_MARKS, MAX_THREADS, postedThreadKey, setActiveThread,
@@ -160,6 +160,7 @@ function card(thread, level) {
 
 /** Pick a thread: open its card, select what it is about, and bring its marks into view, or else the object. */
 function pick(thread, level, entry) {
+  if (!commentMarksShown()) setCommentMarks(true);
   const id = thread.root.id;
   const detail = {
     thread: id, threadKey: thread.key, fromPanel: true, recordKey: entry?.recordKey,
