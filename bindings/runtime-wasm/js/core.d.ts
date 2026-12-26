@@ -582,7 +582,7 @@ export interface CommentSummary {
   level: string;
   host: number;
   comments: Array<{
-    /** Thread number shown on the corresponding drawing. */
+    /** 1-based index of the thread root within the level. */
     thread: number;
     id: string;
     file: string;

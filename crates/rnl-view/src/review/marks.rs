@@ -53,7 +53,7 @@ fn arrow(out: &mut String, tip: Point, from: Point, size: f64, ink: &str, includ
 
 /// Write the arc command and return points along the tangents for the two arrowheads.
 fn arc(out: &mut String, a: Point, b: Point, c: Point) -> (Point, Point) {
-    let Some(((x, y), r)) = rnl_render::circle3(a.into(), b.into(), c.into()) else {
+    let Some(((x, y), r)) = arc_circle(a, b, c) else {
         let _ = write!(out, " L{} {}", c[0], c[1]);
         return (c, a);
     };
@@ -123,7 +123,13 @@ pub(super) fn paint(
         });
         return;
     }
-    let p: Vec<_> = m.points.iter().copied().map(at).collect();
+    let points = match m.kind {
+        "ARC" if m.points.len() < 3 => return,
+        "ARC" => &m.points[..3],
+        "BEZIER" if m.points.len() < 4 => return,
+        _ => &m.points[..],
+    };
+    let p: Vec<_> = points.iter().copied().map(at).collect();
     if p.len() < 2 {
         return;
     }
@@ -136,7 +142,7 @@ pub(super) fn paint(
     }
     let _ = write!(out, r#"<path d="M{x} {y}"#);
     let (start_from, end_from) = match m.kind {
-        "ARC" if p.len() == 3 => arc(out, p[0], p[1], end),
+        "ARC" => arc(out, p[0], p[1], end),
         "BEZIER" => {
             for triple in p[1..].as_chunks::<3>().0 {
                 out.push_str(" C");

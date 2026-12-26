@@ -306,7 +306,7 @@ const NET_NAME_HALO: &str = "#ffffff";
 
 /// `svg`, an SVG document of the level `lv` drawn at `scale` (by [`svg_document`], or a viewer's
 /// document built from it), with the name of each connected part of every net written over it
-/// (`LevelView::net_labels`): a group of class "net-labels" after everything else, each name
+/// (`LevelView::net_labels`): a group of class "net-labels" below comments and currents, each name
 /// centred on its place, grey, with a halo of the paper's white so that it reads over the lines
 /// under it, in the drawing's font, at one size in the SVG's pixels.
 pub fn with_net_names(svg: &str, lv: &LevelView, scale: f64) -> String {
@@ -314,6 +314,11 @@ pub fn with_net_names(svg: &str, lv: &LevelView, scale: f64) -> String {
         return svg.to_string();
     }
     let Some(end) = svg.rfind("</svg>") else { return svg.to_string() };
+    let end = [r#"<g class="comment-marks""#, r#"<g class="current-overlays""#]
+        .iter()
+        .filter_map(|prefix| svg[..end].find(prefix))
+        .min()
+        .unwrap_or(end);
     let mut g = String::from("<g class=\"net-labels\" pointer-events=\"none\">");
     for l in &lv.net_labels {
         let _ = write!(

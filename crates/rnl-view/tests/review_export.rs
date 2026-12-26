@@ -169,3 +169,61 @@ fn rotated_text_extends_the_crop_along_its_baseline() {
     assert!(svg.contains("dominant-baseline=\"text-after-edge\""));
     assert!(bounds[1] < -30. * s.level.scale, "{view}");
 }
+
+#[test]
+fn crop_follows_the_selected_reply_and_named_points_without_hits() {
+    let doc = drawing(
+        r##"R2 b c 2k
+* @RNL { %p = (100,0); #R2 @PLACE(100,0) }
+* @RNL(type="comment",id="thread",anchor="#R1",text="first") {}
+* @RNL(type="comment",id="answer",reply="thread",anchor="#R2",text="here") {}
+* @RNL(type="comment",id="pointx",anchor="%p",text="look") {}"##,
+    );
+    for id in ["answer", "pointx"] {
+        let selected = select(&doc, &Filter { id: Some(id.into()), ..Default::default() }).unwrap();
+        let s = &selected[0];
+        let image = svg(&doc, s, s.level.svg.clone().unwrap(), true, false).unwrap();
+        let view = image.split_once("viewBox=\"").unwrap().1.split_once('"').unwrap().0;
+        let b: Vec<f64> = view.split_whitespace().map(|v| v.parse().unwrap()).collect();
+        let x = 100. * s.level.scale;
+        assert!(b[0] > 0. && b[0] < x && x < b[0] + b[2], "{id}: {view}");
+        if id == "answer" {
+            assert!(image.contains(r#"data-thread="thread""#));
+        }
+    }
+}
+
+#[test]
+fn hiding_the_root_does_not_reorder_badges_at_the_same_anchor() {
+    let doc = drawing(
+        r##"* @RNL(type="comment",id="first1",anchor="#R1",layer="red",text="A") {}
+* @RNL(type="comment",id="second",anchor="#R1",text="B") {}
+* @RNL(type="comment",id="reply1",reply="first1",text="C") {}"##,
+    );
+    let hidden = picture(&doc, &Filter { hidden_layers: vec!["red".into()], ..Default::default() });
+    assert!(hidden.find("first1").unwrap() < hidden.find("second").unwrap());
+}
+
+#[test]
+fn decimal_collinear_arcs_are_segments_and_short_curves_have_no_arrowheads() {
+    let mut doc = drawing(r#"* @RNL(type="comment",id="arc123") { @ARC(arrow="both") {(9.6,0) (14.6,1) (19.6,2)} }"#);
+    assert_eq!(doc.levels[0].comments[0].bounds, Some([9.6, 0., 19.6, 2.]));
+    let image = picture(&doc, &Filter::default());
+    let path = image.split_once("data-comment=\"arc123\"").unwrap().1.split_once("/>").unwrap().0;
+    assert!(path.contains(" L") && !path.contains(" A"), "{path}");
+    for kind in ["BEZIER", "ARC"] {
+        let mark = &mut doc.levels[0].comments[0].marks[0];
+        mark.kind = kind;
+        mark.points.pop();
+        let image = picture(&doc, &Filter::default());
+        assert!(!image.contains("class=\"head\""));
+        assert!(!image
+            .split_once("data-comment=\"arc123\"")
+            .unwrap()
+            .1
+            .split_once("</g>")
+            .unwrap()
+            .0
+            .contains("<path"));
+    }
+}

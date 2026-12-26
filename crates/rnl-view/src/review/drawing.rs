@@ -51,6 +51,11 @@ fn anchor(doc: &Document, level: &Level, c: &Comment) -> Option<Bounds> {
             return Some(at(pixels(p, level.scale)));
         }
     }
+    anchor_geometry(doc, level, target)
+        .or_else(|| c.origin.filter(|_| !target.starts_with('&')).map(|p| at(pixels(p, level.scale))))
+}
+
+fn anchor_geometry(doc: &Document, level: &Level, target: &str) -> Option<Bounds> {
     let bare = target.strip_prefix(['#', '&']).unwrap_or(target);
     let k = doc.objects.iter().position(|o| {
         o.level == level.host
@@ -124,6 +129,7 @@ struct Badge {
     center: Point,
     point: Option<Point>,
     corner: bool,
+    frame: bool,
     index: usize,
 }
 
@@ -132,7 +138,7 @@ fn row_key(p: Point) -> [u64; 2] {
 }
 
 fn badge(out: &mut String, badge: Badge, row: &Row, dark: bool, paper: &str) -> Bounds {
-    let Badge { thread, layer, count, resolved, center: [x, y], point, corner, index } = badge;
+    let Badge { thread, layer, count, resolved, center: [x, y], point, corner, index, .. } = badge;
     let shift = (index as f64 - (row.count - 1) as f64 / 2.) * 26.;
     let mut x = x + shift;
     let mut y = y;
@@ -156,36 +162,39 @@ fn badge(out: &mut String, badge: Badge, row: &Row, dark: bool, paper: &str) -> 
 }
 
 #[inline(never)]
-fn draw(doc: &Document, s: &Selection<'_>, dark: bool, paper: &str) -> (String, Option<Bounds>) {
+fn draw(doc: &Document, s: &Selection<'_>, dark: bool, paper: &str, crop: bool) -> (String, Option<Bounds>) {
     let level = s.level;
     let scale = level.scale;
     let threads = Threads::new(level);
     let mut groups = vec![Vec::new(); level.comments.len()];
-    let mut order = Vec::new();
     for &i in &s.indices {
-        let root = threads.root[i];
-        if groups[root].is_empty() {
-            order.push(root);
-        }
-        groups[root].push(i);
+        groups[threads.root[i]].push(i);
     }
     let mut region = None;
     let mut include = |b| region = Some(region.map_or(b, |old| union(old, b)));
     let mut out = String::from(r#"<g class="comment-marks" pointer-events="none">"#);
     let mut badges = Vec::new();
     let mut rows = HashMap::new();
-    for root in order {
-        let group = &mut groups[root];
+    // A hidden first record still determines the thread's position in a row.
+    for &root in &threads.root {
+        let mut group = std::mem::take(&mut groups[root]);
+        if group.is_empty() {
+            continue;
+        }
         group.sort_by_key(|&i| i != root);
         let first = &level.comments[root];
         let thread = esc(&key(first, root));
         let resolved = threads.resolved[root];
         let mut place = Place { anchor: anchor(doc, level, first), ..Default::default() };
-        if let Some(b) = place.anchor {
-            include(b);
-        }
-        for &i in group.iter() {
+        // A reply can refer to a different object. Keep its crop independent of the root badge.
+        let mut frame = !crop || group[0] == root || place.anchor.is_none();
+        let mut located = false;
+        for &i in &group {
             let c = &level.comments[i];
+            if let Some(b) = if i == root { place.anchor } else { anchor(doc, level, c) } {
+                include(b);
+                located = true;
+            }
             let Some(origin) = c.origin else { continue };
             if c.marks.is_empty() {
                 continue;
@@ -195,6 +204,7 @@ fn draw(doc: &Document, s: &Selection<'_>, dark: bool, paper: &str) -> (String, 
             }
             if let Some([x, y, r, t]) = c.bounds {
                 include([x * scale, -t * scale, r * scale, -y * scale]);
+                located = true;
             }
             let layer = bucket(c.layer.as_deref().unwrap_or_default());
             let class = if resolved { "comment resolved" } else { "comment" };
@@ -208,6 +218,12 @@ fn draw(doc: &Document, s: &Selection<'_>, dark: bool, paper: &str) -> (String, 
                 paint(&mut out, mark, origin, scale, color(layer, dark), dark, &mut include);
             }
             out.push_str("</g>");
+        }
+        if !located {
+            if let Some(b) = place.anchor {
+                include(b);
+            }
+            frame = true;
         }
         if first.id.is_none() {
             continue;
@@ -225,13 +241,18 @@ fn draw(doc: &Document, s: &Selection<'_>, dark: bool, paper: &str) -> (String, 
             center: [x, y],
             point: place.point,
             corner: place.corner.is_some(),
+            frame,
             index: row.count,
         });
         row.count += 1;
     }
     for item in badges {
         let row = &rows[&row_key(item.center)];
-        include(badge(&mut out, item, row, dark, paper));
+        let frame = item.frame;
+        let bounds = badge(&mut out, item, row, dark, paper);
+        if frame {
+            include(bounds);
+        }
     }
     out.push_str("</g>");
     (out, region)
@@ -298,7 +319,7 @@ pub fn svg_with(
     let default = if options.dark { "#17191d" } else { "#ffffff" };
     // The caller can supply only a hex color. An existing SVG may use a named fill.
     let paper = options.paper.as_deref().unwrap_or(if recolor_base { default } else { existing.unwrap_or(default) });
-    let (overlay, region) = draw(doc, s, options.dark, paper);
+    let (overlay, region) = draw(doc, s, options.dark, paper, options.crop);
     let Some(mut b) = region else {
         return if options.crop {
             Err("the selected comment has no drawable marks or located anchor to crop".into())

@@ -1000,6 +1000,37 @@ test("cold buildFile with include_std on a subcircuit unit and deep language con
   }
 });
 
+test("comment exports and rejected pictures preserve deferred drawings and file spans", async () => {
+  const worker = startCore();
+  const entry = "/w/top.sp";
+  const source = { entry, files: { [entry]: "* top\nR1 a b 1k\n.end\n" }, primitives: true, lazy_unplaced: true };
+  const other = { ...source, files: { [entry]: "* top\nC2 a b 2p\n.end\n" }, cache: true, forget: true };
+  const asked = { drawings: { level: 0, items: [0], names: ["R1"] } };
+  try {
+    for (const api of [core, worker]) {
+      await api.build(source);
+      const drawn = await api.drawings(asked);
+      assert.ok(drawn[0].primitives);
+      const pending = { ...source, file: "top.sp", cache: true, spans: false };
+      await api.buildFile(pending);
+      for (const file of [undefined, "top.sp"]) {
+        const input = { ...other, file, spans: false };
+        await api.commentSvg(input, { status: "all" });
+        for (const comments of [{ crop: "context" }, { paper: "invalid" }]) {
+          await assert.rejects(async () => api.commentSvg(input, comments), /crop|paper/);
+          await assert.rejects(async () => api.build({ ...input, comments }), /crop|paper/);
+        }
+        assert.deepEqual(await api.drawings(asked), drawn);
+      }
+      const request = { ...source, rest_of: "top.sp" };
+      const rest = api === core ? core.respond(request).rest : await worker.restOf(request);
+      assert.ok(rest.spans.length > 0);
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
 test("build and single-file export layer thread badges between usage and current overlays", async () => {
   const worker = startCore();
   const entry = "/w/top.sp";
@@ -1028,6 +1059,8 @@ R1 a b 1k
         const svg = level(await build({ ...input, comments })).svg;
         const [image] = await api.commentSvg(input, comments);
         assert.equal(image.svg, svg);
+        assert.equal((await api.commentSvg({ ...input, comments }))[0].svg, svg);
+        assert.equal((await api.commentSvg({ ...input, comments: { typo: true } }, comments))[0].svg, svg);
         assert.ok(svg.indexOf("usage-overlays") >= 0);
         assert.ok(svg.indexOf("usage-overlays") < svg.indexOf("comment-marks"));
         assert.ok(svg.indexOf("comment-marks") < svg.indexOf("current-overlays"));

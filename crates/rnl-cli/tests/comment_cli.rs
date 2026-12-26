@@ -579,3 +579,26 @@ R1 a b 1k
         assert_ne!(rnl(&d, args).0, 0, "{args:?}");
     }
 }
+
+#[test]
+fn net_labels_sit_between_usages_and_comments_below_currents() {
+    let d = dir("comment-layers");
+    std::fs::write(
+        d.join("layers.sp"),
+        r##"* Diagram
+R1 a b 1k
+R2 b c 2k
+* @RNL { #R1 @PLACE(0, 0); #R2 @PLACE(10, 0); %pair = {#R1 #R2} @GROUP; #R1:1 @CURRENT("in"); &b @WIRE {#R1:2 #R2:1} }
+* @RNL(type="comment", id="root01", anchor="#R1") { (0,0) @CIRCLE(radius=0.5) }
+.end
+"##,
+    )
+    .unwrap();
+    let (code, _, err) =
+        rnl(&d, &["render", "layers.sp", "-o", "out", "--usages", "all", "--net-names", "--comments", "--currents"]);
+    assert_eq!(code, 0, "{err}");
+    let svg = std::fs::read_to_string(d.join("out/layers.svg")).unwrap();
+    let order =
+        ["usage-overlays", "net-labels", "comment-marks", "current-overlays"].map(|name| svg.find(name).unwrap());
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+}

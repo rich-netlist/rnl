@@ -389,7 +389,7 @@ export async function loadCore(wasm) {
     prepareSave: (request) => part({ ...request, prepare_save: true }, "prepared"),
     replaceRecords: (request) => part(request, "replaced"),
     commentSummary: (request, filter = {}) => part({ ...request, comment_summary: filter }, "comment_summary"),
-    commentSvg: (request, options = {}) => part({ ...request, comment_svg: options }, "comment_svg"),
+    commentSvg: ({ comments, ...request }, options = comments ?? {}) => part({ ...request, comment_svg: options }, "comment_svg"),
     editComments: (request) => part(request, "commented"),
     commentFile: (source, dialect) => part({ comment_file: { source, dialect } }, "comment_file"),
     catalog: (request) => part(request, "catalog"),

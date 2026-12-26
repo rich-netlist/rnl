@@ -190,7 +190,7 @@ export function startCore(options = {}) {
     prepareSave: (request) => send({ ...request, prepare_save: true }, "prepared"),
     replaceRecords: (request) => send(request, "replaced"),
     commentSummary: (request, filter = {}) => send({ ...request, comment_summary: filter }, "comment_summary"),
-    commentSvg: (request, options = {}) => send({ ...request, comment_svg: options }, "comment_svg"),
+    commentSvg: ({ comments, ...request }, options = comments ?? {}) => send({ ...request, comment_svg: options }, "comment_svg"),
     editComments: (request) => send(request, "commented"),
     commentFile: (source, dialect) => send({ comment_file: { source, dialect } }, "comment_file"),
     catalog: (request) => send(request, "catalog"),

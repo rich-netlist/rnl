@@ -605,19 +605,27 @@ pub struct CommentPicture {
 }
 
 impl CommentPicture {
-    #[inline(never)]
-    fn render(&self, doc: &Document) -> Result<Vec<(usize, String)>, String> {
-        use rnl_view::review::{select, svg_with, ReviewDrawOptions};
-        if self.crop.is_some() && (self.crop.as_deref() != Some("context") || self.filter.id.is_none()) {
-            return Err("crop needs context and a comment id".into());
-        }
-        let opts = ReviewDrawOptions {
+    fn options(&self) -> rnl_view::review::ReviewDrawOptions {
+        rnl_view::review::ReviewDrawOptions {
             crop: self.crop.is_some(),
             dark: self.dark,
             paper: self.paper.clone(),
             recolor_base: self.recolor_base.unwrap_or(self.dark),
-        };
-        opts.validate()?;
+        }
+    }
+
+    #[inline(never)]
+    fn validate(&self) -> Result<(), String> {
+        if self.crop.is_some() && (self.crop.as_deref() != Some("context") || self.filter.id.is_none()) {
+            return Err("crop needs context and a comment id".into());
+        }
+        self.options().validate()
+    }
+
+    #[inline(never)]
+    fn render(&self, doc: &Document) -> Result<Vec<(usize, String)>, String> {
+        use rnl_view::review::{select, svg_with};
+        let opts = self.options();
         let mut images = Vec::new();
         for item in select(doc, &self.filter)? {
             let base = item.level.svg.as_ref().ok_or("comment export needs an SVG")?;
@@ -665,17 +673,32 @@ fn respond_review(mut value: serde_json::Value) -> Response {
         if value.get("comment_summary").is_some() {
             return Response::Error("choose comment_summary or comment_svg".into());
         }
-        let picture = match serde_json::from_value::<Box<CommentPicture>>(value["comment_svg"].take()) {
-            Ok(v) => v,
-            Err(e) => return invalid_request(e),
-        };
+        value["comments"] = value["comment_svg"].take();
         let mut request = match prepare_request(value) {
             Ok(r) => r,
             Err(e) => return e,
         };
+        let Some(picture) = request.comments.as_deref() else {
+            return Response::Error("expected comment options".into());
+        };
         request.options.svg = true;
         request.options.primitives = false;
-        return with_comments(respond_prepared(&request), &picture, true);
+        // Exporting a different file must not replace deferred drawings or pending source spans.
+        let response = match &request.file {
+            Some(file) => respond_file(
+                &request.entry,
+                file,
+                &request.files,
+                &request.options,
+                false,
+                false,
+                true,
+                request.texts,
+                request.overlays.as_ref(),
+            ),
+            None => respond_build(&request.entry, &request.files, &request.options, request.overlays.as_ref()),
+        };
+        return with_comments(response, picture, true);
     }
     let filter = match serde_json::from_value::<rnl_view::review::Filter>(value["comment_summary"].take()) {
         Ok(v) => v,
@@ -872,6 +895,9 @@ fn prepare_request(value: serde_json::Value) -> Result<Box<PreparedRequest>, Res
         loop {
             kept.push(Vec::with_capacity(1 << 30));
         }
+    }
+    if let Some(picture) = &request.comments {
+        picture.validate().map_err(Response::Error)?;
     }
     let request = *request;
     // the files as every build and solve of a frontend reads them, with the index of the Library kept between builds
