@@ -1267,5 +1267,6 @@
   "Bridge started, but the control loop could not attach: {0}": "ブリッジは開始されましたが、制御ループを接続できませんでした：{0}",
   "Could not stop the bridge: {0}": "ブリッジを停止できませんでした：{0}",
   "Could not start the bridge: {0}": "ブリッジを開始できませんでした：{0}",
-  "Could not rotate the access key: {0}": "アクセスキーを再生成できませんでした：{0}"
+  "Could not rotate the access key: {0}": "アクセスキーを再生成できませんでした：{0}",
+  "Show comments": "コメントを表示"
 }

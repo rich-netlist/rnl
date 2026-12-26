@@ -1267,5 +1267,6 @@
   "Bridge started, but the control loop could not attach: {0}": "Le pont a démarré, mais la boucle de contrôle n’a pas pu s’attacher : {0}",
   "Could not stop the bridge: {0}": "Impossible d’arrêter le pont : {0}",
   "Could not start the bridge: {0}": "Impossible de démarrer le pont : {0}",
-  "Could not rotate the access key: {0}": "Impossible de renouveler la clé d’accès : {0}"
+  "Could not rotate the access key: {0}": "Impossible de renouveler la clé d’accès : {0}",
+  "Show comments": "Afficher les commentaires"
 }

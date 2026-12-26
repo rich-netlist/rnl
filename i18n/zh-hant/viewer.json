@@ -1267,5 +1267,6 @@
   "Bridge started, but the control loop could not attach: {0}": "橋接已啟用，但控制迴圈無法附加：{0}",
   "Could not stop the bridge: {0}": "無法停止橋接：{0}",
   "Could not start the bridge: {0}": "無法啟用橋接：{0}",
-  "Could not rotate the access key: {0}": "無法重設存取金鑰：{0}"
+  "Could not rotate the access key: {0}": "無法重設存取金鑰：{0}",
+  "Show comments": "顯示評論"
 }
