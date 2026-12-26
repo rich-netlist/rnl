@@ -44,5 +44,17 @@ test("inspection overlays match native CLI export and keep default SVG bytes", a
     const custom = core.build({...request, overlays: {...overlays, style}});
     assert.equal(custom.levels[0].svg, await readFile(join(out, 'usage-current.svg'), 'utf8'));
     assert.throws(() => core.build({...request, overlays: {style: {palette: []}}}), /palette/);
+    const annotated = source.replace(/^\.end$/m, `* @RNL(type="comment", id="thread", layer="red", anchor="#R1") { (0,0) @CIRCLE(radius=0.5) }
+* @RNL(type="comment", id="answer", reply="thread", status="resolved", text="Fixed") {}
+.end`);
+    await writeFile(entry, annotated);
+    const marked = {entry, files: {[entry]: annotated}, overlays};
+    for (const status of ['resolved', 'open']) {
+      execFileSync(rnl, [...args, '--comment-status', status, '--dark']);
+      const comments = {status, dark: true};
+      const svg = core.build({...marked, comments}).levels[0].svg;
+      assert.equal(svg.includes('class="comment-badge resolved"'), status === 'resolved');
+      assert.equal(svg, await readFile(join(out, 'usage-current.svg'), 'utf8'));
+    }
   } finally { await rm(dir, {recursive: true, force: true}); }
 });

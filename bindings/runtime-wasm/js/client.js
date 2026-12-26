@@ -11,8 +11,9 @@ export { coreVersion, fileResultFormat } from "./version.js";
  *
  * @typedef {object} CoreWorker
  * @property {(request: import("./core.js").Request) => Promise<object>} build Build the Document of a
- *   request; rejects with an Error with the core's message when there is none. The request is sent
- *   as the JSON text `requestText` makes of it, so it is read as loadCore's build reads it.
+ *   request, optionally with comments over inspection overlays as in buildFile. Rejects with an Error
+ *   with the core's message when there is none. The request is sent as the JSON text `requestText`
+ *   makes of it, so it is read as loadCore's build reads it.
  * @property {(request: import("./core.js").Request) => Promise<object>} snapshot Build the snapshot of
  *   a request with `parts`, the editor interface's view of the document (snapshot.d.ts).
  * @property {(request: import("./core.js").Request) => Promise<object>} outline The outline of a
@@ -46,7 +47,7 @@ export { coreVersion, fileResultFormat } from "./version.js";
  *   begins with the kind of the refusal, when the level is not found, has no place for a record, or the
  *   records given do not read.
  * @property {(request: object, filter?: object) => Promise<object[]>} commentSummary Read compact comment context.
- * @property {(request: object, options?: object) => Promise<object[]>} commentSvg Draw selected comment overlays.
+ * @property {(request: object, options?: import("./core.js").CommentPicture) => Promise<object[]>} commentSvg Draw selected comment overlays.
  * @property {(request: import("./core.js").EditCommentsRequest) => Promise<import("./core.js").Commented>}
  *   editComments Make one change to the comments of a file: its path, its new text and the `id` of the
  *   comment written or changed. Rejects with the core's message, which begins with the kind of the

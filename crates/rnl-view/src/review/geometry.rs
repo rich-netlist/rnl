@@ -59,7 +59,7 @@ fn bezier_extrema(p: &[Point], mut add: impl FnMut(Point)) {
     }
 }
 
-fn ellipses(m: &CommentMark, mut visit: impl FnMut(Point, Point)) {
+pub(super) fn ellipses(m: &CommentMark, mut visit: impl FnMut(Point, Point)) {
     let p = &m.points;
     if m.kind == "CIRCLE" {
         if let Some(r) = number(m, "radius") {

@@ -51,6 +51,8 @@ pub struct Request {
     /// Optional inspection SVG export; geometry is always available in the Document.
     #[serde(default)]
     pub overlays: Option<rnl_view::OverlayOptions>,
+    /// Draw selected comments after the inspection overlays.
+    pub comments: Option<Box<CommentPicture>>,
     /// The path of the file to open, as the frontend names it (see [`rnl_view::build`]).
     pub entry: String,
     /// The same flat workspace fields are used for builds, edits and solves.
@@ -589,66 +591,110 @@ pub fn respond(request: &[u8]) -> Response {
     respond_request(value)
 }
 
-/// Keep the extra work and the request frame off the normal build and buildFile paths.
+/// Flat for compatibility with comment_svg. Keep the optional filter off the normal build stack.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommentPicture {
+    #[serde(flatten)]
+    filter: rnl_view::review::Filter,
+    crop: Option<String>,
+    #[serde(default)]
+    dark: bool,
+    paper: Option<String>,
+    recolor_base: Option<bool>,
+}
+
+impl CommentPicture {
+    #[inline(never)]
+    fn render(&self, doc: &Document) -> Result<Vec<(usize, String)>, String> {
+        use rnl_view::review::{select, svg_with, ReviewDrawOptions};
+        if self.crop.is_some() && (self.crop.as_deref() != Some("context") || self.filter.id.is_none()) {
+            return Err("crop needs context and a comment id".into());
+        }
+        let opts = ReviewDrawOptions {
+            crop: self.crop.is_some(),
+            dark: self.dark,
+            paper: self.paper.clone(),
+            recolor_base: self.recolor_base.unwrap_or(self.dark),
+        };
+        opts.validate()?;
+        let mut images = Vec::new();
+        for item in select(doc, &self.filter)? {
+            let base = item.level.svg.as_ref().ok_or("comment export needs an SVG")?;
+            images.push((item.level.host, svg_with(doc, &item, base.clone(), &opts)?));
+        }
+        Ok(images)
+    }
+}
+
+/// Apply to the response only. Never store decorated SVGs in the reading cache.
+#[inline(never)]
+fn with_comments(mut response: Response, picture: &CommentPicture, standalone: bool) -> Response {
+    let doc = match &mut response {
+        Response::Document(d) => d.as_mut(),
+        Response::File(f) => &mut f.document,
+        Response::Snapshot(s) if s.drawing.is_some() => s.drawing.as_mut().unwrap(),
+        _ => return response,
+    };
+    let images = match picture.render(doc) {
+        Ok(images) => images,
+        Err(e) => return Response::Error(e),
+    };
+    let mut images = images.into_iter().peekable();
+    let mut result = Vec::new();
+    for level in &mut doc.levels {
+        // select preserves document order, including non-contiguous hosts in a single file.
+        if let Some((host, svg)) = images.next_if(|(host, _)| *host == level.host) {
+            if standalone {
+                result.push(serde_json::json!({"level":level.title,"host":host,"svg":svg}));
+            } else {
+                level.svg = Some(svg);
+            }
+        }
+    }
+    if standalone {
+        Response::CommentSvg(result)
+    } else {
+        response
+    }
+}
+
 #[inline(never)]
 fn respond_review(mut value: serde_json::Value) -> Response {
-    use rnl_view::review::{select, summary, svg, Filter};
-    #[derive(Deserialize)]
-    struct Picture {
-        #[serde(flatten)]
-        filter: Filter,
-        crop: Option<String>,
-        #[serde(default)]
-        dark: bool,
-    }
-    let picture = value.get("comment_svg").is_some();
-    let (filter, crop, dark) = if picture {
+    if value.get("comment_svg").is_some() {
         if value.get("comment_summary").is_some() {
             return Response::Error("choose comment_summary or comment_svg".into());
         }
-        let options = match serde_json::from_value::<Picture>(value["comment_svg"].take()) {
+        let picture = match serde_json::from_value::<Box<CommentPicture>>(value["comment_svg"].take()) {
             Ok(v) => v,
             Err(e) => return invalid_request(e),
         };
-        if options.crop.is_some() && (options.crop.as_deref() != Some("context") || options.filter.id.is_none()) {
-            return Response::Error("crop needs context and a comment id".into());
-        }
-        (options.filter, options.crop.is_some(), options.dark)
-    } else {
-        match serde_json::from_value::<Filter>(value["comment_summary"].take()) {
-            Ok(v) => (v, false, false),
-            Err(e) => return invalid_request(e),
-        }
+        let mut request = match prepare_request(value) {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        request.options.svg = true;
+        request.options.primitives = false;
+        return with_comments(respond_prepared(&request), &picture, true);
+    }
+    let filter = match serde_json::from_value::<rnl_view::review::Filter>(value["comment_summary"].take()) {
+        Ok(v) => v,
+        Err(e) => return invalid_request(e),
     };
     let mut request = match prepare_request(value) {
         Ok(r) => r,
         Err(e) => return e,
     };
-    request.options.svg = picture;
+    request.options.svg = false;
     request.options.primitives = false;
     let doc = match rnl_view::build(&request.entry, &request.files, &request.options) {
         Ok(d) => d,
         Err(e) => return Response::Error(e),
     };
-    let selected = match select(&doc, &filter) {
-        Ok(s) => s,
-        Err(e) => return Response::Error(e),
-    };
-    if !picture {
-        return Response::CommentSummary(summary(&doc, &selected));
+    match rnl_view::review::select(&doc, &filter) {
+        Ok(selected) => Response::CommentSummary(rnl_view::review::summary(&doc, &selected)),
+        Err(e) => Response::Error(e),
     }
-    let mut images = Vec::new();
-    for item in selected {
-        let base = match rnl_view::overlays::svg(item.level, request.overlays.as_ref().unwrap_or(&Default::default())) {
-            Ok(s) => s,
-            Err(e) => return Response::Error(e),
-        };
-        match svg(&doc, &item, base, crop, dark) {
-            Ok(s) => images.push(serde_json::json!({"level":item.level.title,"host":item.level.host,"svg":s})),
-            Err(e) => return Response::Error(e),
-        }
-    }
-    Response::CommentSvg(images)
 }
 
 #[inline(never)]
@@ -796,6 +842,7 @@ struct PreparedRequest {
     spans: bool,
     texts: bool,
     overlays: Option<rnl_view::OverlayOptions>,
+    comments: Option<Box<CommentPicture>>,
 }
 
 #[inline(never)]
@@ -866,14 +913,25 @@ fn prepare_request(value: serde_json::Value) -> Result<Box<PreparedRequest>, Res
         spans: request.spans,
         texts: request.texts,
         overlays: request.overlays,
+        comments: request.comments,
     }))
 }
 
+#[inline(never)]
 fn respond_request(value: serde_json::Value) -> Response {
-    let request = match prepare_request(value) {
+    let mut request = match prepare_request(value) {
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    if let Some(picture) = request.comments.as_deref() {
+        request.options.svg = true;
+        return with_comments(respond_prepared(&request), picture, false);
+    }
+    respond_prepared(&request)
+}
+
+#[inline(never)]
+fn respond_prepared(request: &PreparedRequest) -> Response {
     if request.prepare_save {
         return respond_prepare_save(&request.entry, &request.files, &request.options);
     }
@@ -905,7 +963,7 @@ fn respond_request(value: serde_json::Value) -> Response {
             request.overlays.as_ref(),
         );
     }
-    if let Some(p) = request.parts {
+    if let Some(p) = &request.parts {
         return respond_snapshot(&request.entry, &request.files, &request.options, p, request.overlays.as_ref());
     }
     if request.lazy_unplaced {
@@ -1038,7 +1096,7 @@ fn respond_snapshot(
     entry: &str,
     files: &dyn rnl_runtime::source::Provider,
     options: &BuildOptions,
-    p: PartsRequest,
+    p: &PartsRequest,
     overlays: Option<&rnl_view::OverlayOptions>,
 ) -> Response {
     let parts = Parts { drawing: p.drawing, host: p.host, model: p.model };

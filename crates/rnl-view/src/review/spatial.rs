@@ -242,9 +242,9 @@ pub fn summary(doc: &Document, selection: &[Selection<'_>]) -> Vec<Value> {
         .iter()
         .map(|s| {
             let index = Index::new(s.level);
-            let threads = super::drawing::thread_numbers(s.level);
+            let threads = super::Threads::new(s.level);
             let comments: Vec<_> =
-                s.indices.iter().map(|&k| about(doc, &index, &s.level.comments[k], k, threads[k])).collect();
+                s.indices.iter().map(|&k| about(doc, &index, &s.level.comments[k], k, threads.root[k] + 1)).collect();
             json!({"level":s.level.title,"host":s.level.host,"comments":comments})
         })
         .collect()

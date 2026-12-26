@@ -12,6 +12,7 @@
  *
  * @typedef {object} Request
  * @property {import('./core.js').OverlayOptions} [overlays] Optional usage/current SVG inspection overlays.
+ * @property {import("./core.js").CommentPicture} [comments] Paint comments after overlays in build or buildFile.
  * @property {string[]} [pool] Explicit temporary files searched before package directories.
  * @property {boolean} [auto_include] Resolve unique undefined subcircuits through the viewer library index.
  * @property {string} [library_prefix] Internal namespace prefix for indexed pool paths.
@@ -217,7 +218,7 @@
  *   not one, has no place for a record (in a region written to be encrypted), or the records given
  *   do not read (the netlist is read again with them, and no error may lie in their lines).
  * @property {(request: Request, filter?: object) => object[]} commentSummary Read spatial context without raw point arrays.
- * @property {(request: Request, options?: object) => object[]} commentSvg Draw comment overlays, optionally cropped.
+ * @property {(request: Request, options?: import("./core.js").CommentPicture) => object[]} commentSvg Draw comment overlays, optionally cropped.
  * @property {(request: EditCommentsRequest | string) => Commented} editComments Make one change to the
  *   comments of a file and give its new text. Throws an Error when it refuses, with a message that
  *   begins with the kind of the refusal, such as `RNL8412 writeback-comment-not-found: ...`, and with

@@ -139,6 +139,8 @@ export interface BuildContext {
 export interface Request extends BuildContext {
   /** Opt-in SVG overlays. Level.usages[].frame and Level.currents always give geometry. */
   overlays?: OverlayOptions;
+  /** Draw on matching level SVGs after overlays in build and buildFile. */
+  comments?: CommentPicture;
   /** The path of the file to open, as the frontend names it, such as `/w/top.sp`. */
   entry: string;
   /** The format of the entry, instead of guessing it from the entry. */
@@ -549,17 +551,26 @@ export interface Replaced {
   added: number;
 }
 
+export type CommentStatus = "all" | "open" | "resolved";
 export interface CommentFilter {
   id?: string;
   source?: string;
   level?: string;
   host?: number;
   layer?: string;
+  /** Thread status before layer filtering. Defaults to all. */
+  status?: CommentStatus;
+  /** Hide palette buckets. Custom names share the default (purple) bucket. */
+  hidden_layers?: string[];
 }
 export interface CommentPicture extends CommentFilter {
   /** Requires an unambiguous id. */
   crop?: "context";
   dark?: boolean;
+  /** Backdrop and badge outline in #RGB, #RRGGBB or #RRGGBBAA. */
+  paper?: string;
+  /** Defaults to dark. Set false when the host themes the base drawing. */
+  recolor_base?: boolean;
 }
 export interface CommentCandidate {
   ref: string;

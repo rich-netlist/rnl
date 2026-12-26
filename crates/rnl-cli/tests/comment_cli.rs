@@ -341,7 +341,7 @@ fn ink_has_compact_context_full_detail_and_a_cropped_picture() {
             .unwrap()
     };
     assert!(height(&svg) < height(&all));
-    assert!(svg.contains("comment-number") && svg.contains("#d6334c") && !svg.contains("#2b8a3e"));
+    assert!(svg.contains("comment-badge") && svg.contains("#d6334c") && !svg.contains("#2b8a3e"));
     run(&["render", "amp.sp", "-o", "single", "--comment", id, "--crop", "context", "--png"]);
     assert!(std::fs::read(d.join("single/amp.png")).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
     run(&["render", "amp.sp", "-o", "dark", "--layer", "blue", "--dark"]);
@@ -494,4 +494,88 @@ fn reply_resolve_writes_reply_and_resolves_target_in_one_step() {
         rnl(&d, &["comment", "reply", "no0000", "--into", "amp.sp.comment.rnl", "--text", "nope", "--resolve"]);
     assert_eq!(code, 1);
     assert_eq!(std::fs::read_to_string(d.join("amp.sp.comment.rnl")).unwrap(), before);
+}
+
+#[test]
+fn render_filters_threads_and_paints_native_graphics_in_svg_and_png() {
+    let d = dir("thread-status");
+    std::fs::write(
+        d.join("ink.sp"),
+        r##"* Diagram
+R1 a b 1k
+* @RNL { #R1 @PLACE(0, 0) }
+* @RNL(type="comment", id="root01", layer="red", anchor="#R1") {
+*   (0,0) @CIRCLE(radius=0.5);
+*   @RECTANGLE(fill="linecolor") {(-2,-1) (2,1)};
+*   @CIRCLE {(0,0) (3,0)};
+*   (0,0) @ELLIPSE(width=6, height=2, fill="fillcolor");
+*   @LINE(cap="round", join="bevel", arrow="both") {(0,0) (3,1) (4,0)};
+*   @LINE(cap="round") {(0,0) (0,0)};
+*   @ARC(arrow="end") {(0,0) (2,2) (4,0)};
+*   @ARC {(0,0) (1,0) (2,0)};
+*   @BEZIER(cap="round",arrow="both") {(0,0) (0,0) (2,1) (4,0)};
+*   (5,3) @TEXT("Ink & labels", halign="middle", valign="top", rotate=90)
+* }
+* @RNL(type="comment", id="reply1", status="resolved", reply="root01", text="Done") {}
+* @RNL(type="comment", id="open01", layer="bias-check") { @LINE {(0,0) (2,1)} }
+.end
+"##,
+    )
+    .unwrap();
+    let draw = |name: &str, flags: &[&str]| {
+        let args = [&["render", "ink.sp", "-o", name][..], flags].concat();
+        let (code, _, err) = rnl(&d, &args);
+        assert_eq!(code, 0, "{args:?}: {err}");
+        assert!(!err.contains("warning:"), "{err}");
+        std::fs::read_to_string(d.join(name).join("ink.svg")).unwrap()
+    };
+    let all = draw("all", &["--comments"]);
+    assert_eq!(all, draw("explicit", &["--comment-status", "all"]));
+    assert_eq!(all.matches("class=\"comment-badge").count(), 2);
+    assert!(all.contains("class=\"comment-marks\" pointer-events=\"none\""));
+    assert_eq!(draw("base", &[]).matches("comment-marks").count(), 0);
+    let open = draw("open", &["--comment-status", "open"]);
+    assert!(!open.contains("root01") && open.contains("open01"));
+    assert_eq!(open, draw("custom", &["--layer", "bias-check"]));
+    let svg = draw("resolved", &["--comment-status", "resolved", "--dark"]);
+    assert!(!svg.contains("open01"));
+    for item in [
+        "class=\"comment resolved\"",
+        "opacity=\"0.35\"",
+        "class=\"comment-badge resolved\"",
+        "opacity=\"0.45\"",
+        "data-thread=\"root01\"",
+        "fill=\"#111317\"",
+        ">2</text>",
+        "class=\"comment-point\"",
+        "M-8 0H8M0 -8V8",
+        "<circle cx=",
+        "<ellipse cx=",
+        "<rect x=",
+        "fill=\"#ff6b7f\" fill-opacity=\"0.18\"",
+        "stroke-linecap=\"round\"",
+        "stroke-linejoin=\"bevel\"",
+        "stroke-width=\"2.2\"",
+        "stroke-width=\"1.6\"",
+        "dominant-baseline=\"hanging\"",
+        "rotate(-90 ",
+        "Ink &amp; labels",
+        " C ",
+        " A",
+    ] {
+        assert!(svg.contains(item), "missing {item} in {svg}");
+    }
+    assert_eq!(svg.matches("class=\"head\"").count(), 5);
+    assert_eq!(all.matches("fill-opacity=\"0.12\"").count(), 2);
+    let (code, _, err) = rnl(&d, &["render", "ink.sp", "-o", "png", "--png", "--comment-status", "all"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("warning:"), "{err}");
+    assert!(std::fs::read(d.join("png/ink.png")).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+    for args in [
+        &["render", "ink.sp", "-o", "bad", "--comment-status", "closed"][..],
+        &["comments", "ink.sp", "--comment-status", "open"],
+        &["render", "ink.sp", "-o", "bad", "--comment", "root01", "--comment-status", "open"],
+    ] {
+        assert_ne!(rnl(&d, args).0, 0, "{args:?}");
+    }
 }
