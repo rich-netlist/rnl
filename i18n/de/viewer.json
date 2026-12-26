@@ -1267,5 +1267,6 @@
   "Bridge started, but the control loop could not attach: {0}": "Die Brücke wurde gestartet, aber die Steuerschleife konnte nicht angebunden werden: {0}",
   "Could not stop the bridge: {0}": "Die Brücke konnte nicht gestoppt werden: {0}",
   "Could not start the bridge: {0}": "Die Brücke konnte nicht gestartet werden: {0}",
-  "Could not rotate the access key: {0}": "Der Zugriffsschlüssel konnte nicht erneuert werden: {0}"
+  "Could not rotate the access key: {0}": "Der Zugriffsschlüssel konnte nicht erneuert werden: {0}",
+  "Show comments": "Kommentare anzeigen"
 }

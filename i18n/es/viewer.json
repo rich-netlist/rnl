@@ -1267,5 +1267,6 @@
   "Bridge started, but the control loop could not attach: {0}": "El puente se inició, pero el bucle de control no pudo conectarse: {0}",
   "Could not stop the bridge: {0}": "No se pudo detener el puente: {0}",
   "Could not start the bridge: {0}": "No se pudo iniciar el puente: {0}",
-  "Could not rotate the access key: {0}": "No se pudo rotar la clave de acceso: {0}"
+  "Could not rotate the access key: {0}": "No se pudo rotar la clave de acceso: {0}",
+  "Show comments": "Mostrar comentarios"
 }

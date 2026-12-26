@@ -1267,5 +1267,6 @@
   "Bridge started, but the control loop could not attach: {0}": "브리지가 시작되었으나 제어 루프를 연결할 수 없습니다: {0}",
   "Could not stop the bridge: {0}": "브리지를 중지할 수 없습니다: {0}",
   "Could not start the bridge: {0}": "브리지를 시작할 수 없습니다: {0}",
-  "Could not rotate the access key: {0}": "액세스 키를 재발급할 수 없습니다: {0}"
+  "Could not rotate the access key: {0}": "액세스 키를 재발급할 수 없습니다: {0}",
+  "Show comments": "코멘트 표시"
 }
