@@ -80,6 +80,18 @@ rnl render amp.sp.comment.rnl -o review --comments
 rnl render amp.sp.comment.rnl -o detail --comment k3f9ab --crop context --png
 ```
 
+Core 0.7.0 draws numbered marks with `--comments`. In builds from `main`,
+`rnl render` draws sketches, point crosshairs, lines, rectangles, circles,
+ellipses, arcs, Bézier curves and text using the same renderer as Viewer exports.
+Filled shapes use a translucent layer color.
+A bubble counts the selected records in each located thread with an ID.
+Resolved threads appear faded. Floating text cards are never part of the image.
+
+On `main`, `--comment-status open|resolved|all` enables the overlay by itself.
+The default status is `all` when comment rendering is enabled. A resolved record
+anywhere in the thread makes the whole thread resolved for filtering, even if
+a layer filter hides that record. Use `--layer NAME` to select one exact layer.
+
 Read the words, layer, anchor and bounds first. Coordinates are in scene units with y increasing upwards. Nearby objects, intersections and enclosures are hints. Confirm the intended object in the crop before acting. Use the source file and level to disambiguate IDs. Ask for the raw points with `rnl comments FILE --id ID --json` only if needed. An SVG crop retains the underlying drawing. Use PNG to share just the cropped view.
 
 A sketch may have no words. Keep all its strokes together and set the layer on the record. Editing marks replaces the complete list. Omit marks to preserve them. After changing the netlist, check the result, read the latest review again and reply in its original file. Resolve the original only when the request is satisfied.
@@ -88,7 +100,8 @@ A sketch may have no words. Keep all its strokes together and set the layer on t
 
 The desktop, local, web and VS Code viewers show and edit the current circuit's comments.
 
-- **The marks** are drawn over the schematic, each thread with a badge, a bubble with its count of comments, at what it is about. View › Show Comment Marks hides them. Normal image exports omit marks.
+- **Show comments** on the right canvas toolbar (on `main`, after Viewer 0.7.1) follows the current direction button in Full, Minimal, Panel and Embed. It mirrors **View › Show Comment Marks** where available. Embed does not save this choice. There is no C shortcut.
+- **Hide temporarily.** Turning comments off hides marks, thread bubbles, floating cards, draft graphics and the sketch toolbar. Turning them back on restores open cards and drafts. Selecting a thread in Comments, composing a comment or starting a mark or sketch tool also shows comments again.
 - **The Comments panel** (key 8) has a card to each thread, with the replies under the first comment, and a bar to search, sort and filter: open threads, resolved ones or all, and by who wrote them. A thread whose anchor is not found is listed under *No target*.
 - **A new comment.** Edit › Comment on Selection or the **+** button in Comments writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it; floating cards also show an inline delete button, and pressing **Delete** on an open comment card (including when its reply box is empty, after `Escape` returns focus to the canvas, or with an unedited sketch selected) opens the same delete confirmation dialog.
 - **The name** a person's comments go with is set in the panel, *Commenting as*; left empty, their comments have no `by`.
@@ -126,4 +139,11 @@ In viewers with the pen enabled, the first stroke starts a private draft. Add op
 await window.rnlViewer.run("list-comments", { offset: 0, limit: 20 });
 ```
 
-The same read-only command works through `--agent-control`. It lists the displayed circuit independent of visibility filters and excludes pending sketches and raw points. Filter by `source`, `id` or `layer` (use `default` for an omitted layer). Advance the offset by the number returned until reaching `total`. Spatial details depend on the host. In hosts with overlay export enabled, `export-png` and `export-svg` accept `comments: true`, an optional layer or thread ID and `crop: "context"` for a thread, subject to the usual output path checks. If unavailable, use the CLI on the saved file.
+The same read-only command works through `--agent-control`. It lists the displayed circuit independent of visibility filters and excludes pending sketches and raw points. Filter by `source`, `id` or `layer` (use `default` for an omitted layer). Advance the offset by the number returned until reaching `total`. Spatial details depend on the host.
+
+Viewer 0.7.1 omits comments from images by default. On `main`, **File › Export Image › Export SVG / Export PNG** and the agent commands `export-svg` and `export-png` follow the current comment switch, thread status and visible color layers. The image includes the selected marks and thread counts. It omits floating cards and unposted drafts.
+
+- Pass `comments: false` alone to omit comments. Pass `comments: true` to include them with the current filters even when the switch is off.
+- Supply `thread` or `layer` to select across statuses and hidden layers. Despite its name, `thread` takes one comment ID. To inspect a reply, use its own ID. An optional `layer` narrows the match.
+- The layer selector matches exact names, with `default` and `purple` equivalent. A custom layer shares the purple visibility switch but can be exported by its own name.
+- For a detail image, pass `thread` with `crop: "context"`. In a panel use `export-png --arg thread=k3f9ab --arg crop=context --out detail.png` with the [panel helper](tools.md#ephemeral-panel-mode-shellpanel-default). Use the CLI on the saved file if the host lacks image export.
