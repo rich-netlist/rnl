@@ -62,7 +62,7 @@ You can mix the two approaches, for example by fixing one wire path and letting 
    - **Local desktop or web viewer:** the [desktop viewer](https://rich-netlist.github.io/rnl/en/tools.html#desktop) opens local files on Windows, Linux or macOS (an agent can [install and launch it with a file](references/tools.md#installing-and-launching-the-desktop-viewer) when requested); the [web viewer](https://rich-netlist.github.io/rnl/viewer/) can open a [link to a hosted netlist or receive text from a web page](references/tools.md#links-that-open-a-specific-netlist).
 
    Render or show an explicit drawing directly. If you left positions or routes for the solver, run `rnl solve` and show the solved copy, or preview the result in the Viewer. See [the CLI](references/tools.md#the-rnl-command) or [preview, apply and save](references/tools.md#preview-apply-and-save).
-7. **Operate the Viewer** when asked to change the live view (such as `focus`, `set-view` or `fit`), solve there, or delete or clear comments. [Discover its commands, check its state and handle dialogs](references/tools.md#operating-the-viewer-for-the-user).
+7. **Operate the Viewer** when asked to change the live view (such as `focus`, `set-view` or `fit`), solve there, or delete or clear comments. [Discover its commands, check its state and handle dialogs](references/tools.md#operating-the-viewer-for-the-user). To [connect to an existing desktop window](references/tools.md#connect-to-an-existing-desktop-window) built from `main`, ask the user to choose **File › Connect Agent…** (Viewer 0.7.1 requires `--agent-control` at launch).
 
 ## Rules that save time
 

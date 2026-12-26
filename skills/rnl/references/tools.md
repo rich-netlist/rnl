@@ -535,14 +535,39 @@ or generate a netlist does not require installing an application.
 
 ## Operating the Viewer for the user
 
-Use the Viewer session showing the user's netlist. If the agent can run JavaScript
-in that page, use `window.rnlViewer`. If the agent has only a shell, start the
-program with the opt-in `--agent-control` switch. Choose the launch for the
-installed program.
+Use the session showing the user's netlist. If you can run JavaScript in that
+page, use `window.rnlViewer`. With only a shell, connect to the existing window
+when possible or launch a session with control enabled.
+
+### Connect to an existing desktop window
+
+**Check the version first.** Viewer 0.7.1 supports [control at launch](#launch-with-control-enabled).
+The **File › Connect Agent…** menu, `/control/health` and Bearer authentication
+are in source builds from `main` for the next release after 0.7.1. Only the
+native desktop window offers the menu. A normal launch leaves the bridge off.
+
+1. Ask the user to choose **File › Connect Agent…** and click **Start Bridge**
+   if the bridge is off. If the status bar already shows `Agent: <PORT>` with
+   a green dot, they can click it to manage the bridge. In minimal mode,
+   press **M** first.
+2. Obtain the loopback URL and key through a trusted private channel.
+   **Copy CLI Command** and **Copy Agent Prompt** both include the access key,
+   even when hidden. Keep the key out of chat, logs and shell history.
+3. Ask the user to close **Connect Agent** after copying. While it is open,
+   interactive commands return `reason: "busy"`. You can still use `--state`,
+   `--list` and the health endpoint. The private dialog always reports
+   `state().dialog.text` as `""`. The command list marks `connect-agent` as
+   `agent: "person"`. Trying to run it returns `reason: "refused"`.
+
+After **Rotate Key**, use the new key with the same URL. The old key gets
+HTTP 403 and cached answers are cleared. **Stop Bridge** or closing the window
+releases the port. Request fresh connection details after a restart.
+
+### Launch with control enabled
 
 | Session | Launch |
 | --- | --- |
-| Desktop window | `rnl-viewer --agent-control FILE` |
+| Desktop window | `rnl-viewer --agent-control [FILE]` |
 | Desktop Viewer in a browser panel | `rnl-viewer --serve --no-browser --agent-control FILE` |
 | Standalone local Viewer in a browser panel | `rnl-viewer-local --no-browser --agent-control FILE` |
 
@@ -551,11 +576,14 @@ and the absolute path of the netlist. Add `--minimal` to start with the drawing 
 floating controls. **M** or **Full Viewer** restores the panels.
 
 For a browser panel, open the one-time address on the first line of stdout and
-wait for the page to open. Read the separate `control: URL token=TOKEN` line
-from stdout. Pass the token to the client in its `RNL_VIEWER_CONTROL`
-environment variable and keep it out of chat and logs. The client also accepts
-`--token TOKEN`. Use the control URL from that line as `$CONTROL_URL` in the
-following examples.
+wait for the page to open. For all three launches, capture the separate private
+line `control: http://127.0.0.1:<PORT>/control token=<TOKEN>` from stdout.
+
+### Query the session and run commands
+
+Use the full URL ending in `/control` as `$CONTROL_URL` below. Prefer setting
+`RNL_VIEWER_CONTROL` in the client process's environment. The alternative
+`--token TOKEN` can expose the key in command arguments and shell history.
 
 ```sh
 rnl-viewer --control "$CONTROL_URL" --list
@@ -566,6 +594,13 @@ Use `rnl-viewer-local --control` for the standalone program. The shell client
 prints JSON. For a command with arguments, use `--control URL ID` followed by
 `--arg KEY=VALUE` for text or the booleans `true` and `false`, or
 `--json KEY=JSON` to pass an exact JSON value, such as a number, array or object.
+
+For direct HTTP, send `X-RNL-Control: <TOKEN>` with every request. Builds from
+`main` also accept `Authorization: Bearer <TOKEN>` and support an authenticated
+`GET /control/health` to read `ready` without queuing a command. Send JSON to
+`POST /control` with `Content-Type: application/json` (required, HTTP 415 if
+missing). On HTTP 202, use `GET /control/result?id=<ID>` to retrieve the answer
+instead of sending the command again. The CLI handles this automatically.
 
 **Discover commands before running them.** Read `window.rnlViewer.commands()`
 or the `result` from `--list`. Use the command ID and its advertised arguments,
@@ -612,7 +647,7 @@ An entry with `agent: "person"` is for the user to choose in the Viewer.
 
 **Wait for the user when a dialog opens.** Reloading or opening a file can ask
 whether to discard unsaved edits. A reply with `waiting: true` gives the
-dialog's title and text while it is open. Tell the user what the Viewer asks and
+dialog's title and any non-private text while it is open. Tell the user what the Viewer asks and
 let them answer in the Viewer. Once the dialog closes, check
 `window.rnlViewer.state()` or `--state` for the outcome before reporting success
 or proceeding.

@@ -157,26 +157,70 @@ The page is the web viewer's, built with `node apps/web/build.mjs --no-solver` i
 
 ## Agent control in the desktop window
 
-Start the window with `rnl-viewer --agent-control [FILE]` to let an agent with a shell run Viewer commands.
-For a browser panel, start `rnl-viewer --serve --no-browser --agent-control FILE` and open the one-time
-page address first. Either launch can also take `--minimal`. Control is off by default.
+A normal desktop launch opens no agent control port. Each window has its own bridge.
+Choose whether to start a new window or connect to the one already showing the design.
 
-Use the loopback address from the separate `control: URL token=TOKEN` line on stdout. Set
-`RNL_VIEWER_CONTROL` in the environment of the client, then query the session before running a command.
+### Start a window with control enabled
 
-```sh
-rnl-viewer --control "$URL" --list
-rnl-viewer --control "$URL" --state
+Viewer 0.7.1 supports `rnl-viewer --agent-control [FILE]`. Add `--minimal` to start
+with just the drawing and floating controls. The program listens on an available
+loopback port and prints a private line to stdout at startup.
+
+```text
+control: http://127.0.0.1:<PORT>/control token=<TOKEN>
 ```
 
-Run an enabled command by its returned ID with any arguments it advertises. If the command returns
-`waiting: true`, the person answers the dialog in the Viewer. Check `--state` for the outcome after it closes.
+For a served page, start `rnl-viewer --serve --no-browser --agent-control FILE`
+and open the one-time page address first. Use the separate control URL for commands.
+
+### Connect to an open desktop window
+
+**Viewer 0.7.1 requires control at launch.** To connect to an already open window,
+build from `main` or use the next Viewer release. **File › Connect Agent…** is
+exclusive to the native desktop window. Web, Local, serve mode, VS Code, embeds
+and sidebar panels do not offer it.
+
+1. Choose **File › Connect Agent…**. If the bridge is off, click **Start Bridge**
+   to listen on a temporary port on `127.0.0.1`. With `--agent-control`, the
+   bridge is already running and the status bar shows it at startup.
+2. Use **Show** and **Hide** to reveal or mask the access key. **Copy CLI Command**
+   copies a state query. **Copy Agent Prompt** copies connection details and
+   examples. Both include the key, even when masked. Share them only through a
+   trusted private channel.
+3. Close the dialog to let the agent run interactive commands. The bridge stays
+   on. Both launch paths show a green dot on the `Agent: <PORT>` button at the
+   lower right of the status bar. Click it to reopen the dialog. In minimal
+   mode, press **M** to return to the full view.
+
+**Rotate Key** replaces the 256-bit key and clears cached answers atomically.
+The port stays the same. New requests with the old key immediately receive HTTP 403.
+**Stop Bridge** stops listening and releases the port. Closing the window also
+releases it. The Viewer saves neither the bridge state nor the key in
+`settings.json` or `localStorage`.
+
+### Send commands
+
+Set `CONTROL_URL` to the full URL ending in `/control`. Supply the key in the
+client's `RNL_VIEWER_CONTROL` environment variable. The client also accepts
+`--token TOKEN`, which can expose the key in process arguments or shell history.
+
+```sh
+rnl-viewer --control "$CONTROL_URL" --list
+rnl-viewer --control "$CONTROL_URL" --state
+```
+
+Run an enabled command by its returned ID with the arguments it advertises,
+using `rnl-viewer --control URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...`.
+While **Connect Agent** is open, interactive commands return `reason: "busy"`.
+The state, command list and authenticated health check remain available.
+If a command returns `waiting: true`,
+let the person answer the dialog and check `--state` after it closes.
 
 The window displays each command it runs for three seconds. File and folder arguments are scoped to
 the files the user opens and their surrounding project folders, folders the user chooses, and the
 Viewer's configured PATH folders. Hidden paths and paths that resolve outside those roots are
-refused. An agent-supplied path grants no further access. Each new window requires its own explicit
-`--agent-control` launch. See [Operating the Viewer for the user](../../skills/rnl/references/tools.md#operating-the-viewer-for-the-user)
+refused. An agent-supplied path grants no further access.
+See [Operating the Viewer for the user](../../skills/rnl/references/tools.md#operating-the-viewer-for-the-user)
 for the workflow and [the agent API](../viewer-ui/README.md#the-agent-api) for the client arguments and replies.
 
 ## Installing

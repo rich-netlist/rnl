@@ -514,12 +514,38 @@ A command of the menus may take arguments from an agent in place of what it asks
 [version 1 `command` messages](../web/README.md#running-viewer-commands-over-postmessage)
 on its opt-in opener and embed connections. That protocol lists the commands each connection accepts.
 
-**An agent with only a shell.** Start the local program, desktop window or desktop serve mode with `--agent-control` to run commands from a shell. The program prints the loopback address and the token only to stdout, as `control: http://127.0.0.1:PORT/control token=TOKEN`. The token grants access only to the two command and result routes. The desktop window receives a Tauri event when work is queued and returns its answer through native IPC.
+**Shell access.** Viewer 0.7.1 supports launching the desktop window, Local or
+desktop serve mode with `--agent-control`. The program prints
+`control: http://127.0.0.1:<PORT>/control token=<TOKEN>` to stdout.
+On `main`, a person can also [connect an open desktop window](../desktop/README.md#connect-to-an-open-desktop-window).
+The native desktop menu, health endpoint and Bearer authentication are planned
+for the next Viewer release and are absent from 0.7.1.
 
-- **The agent** asks `POST /control` with the header `X-RNL-Control: TOKEN` and a JSON body: `{ "command": id, "args": {…} }`, `{ "list": true }` (`commands()`) or `{ "state": true }` (`state()`). It is answered with what the page answers, `run`'s answer for a command and `{ ok: true, result }` for the others, within 60 s. A request that takes longer is answered 202 `{ id, pending: true }`, and its answer is at `GET /control/result?id=`, kept 60 s after it came.
+**Private dialog.** The desktop `connect-agent` command is marked `agent: "person"`.
+Calling it through `run` returns `reason: "refused"`. While **Connect Agent** is open,
+`state().dialog` reports the title with `text: ""`, even if the person reveals the key.
+Interactive commands return `reason: "busy"` until the dialog closes. State, command
+discovery and health checks remain available.
+
+**HTTP control protocol.** Authenticate every request, including health checks and
+result lookups. Use `X-RNL-Control: <TOKEN>` for compatibility with 0.7.1.
+On `main`, `Authorization: Bearer <TOKEN>` also works. The Bearer scheme is
+case-insensitive and the token is case-sensitive. Send one credential. On
+these builds, if either header is repeated or both are present, all values
+must supply the same valid token.
+Missing, invalid or conflicting credentials return HTTP 403.
+The token authorizes only the control routes. The desktop window
+receives a Tauri event when work is queued and returns its answer through native IPC.
+
+| Request | Response |
+| --- | --- |
+| `GET /control/health` or `HEAD /control/health` | On `main`, GET returns HTTP 200 with `{"ok":true,"ready":true}` or `{"ok":true,"ready":false}`. HEAD returns headers only. The check bypasses the queue. Readiness means a page can receive requests, even if a dialog blocks interaction. |
+| `POST /control` | Send `Content-Type: application/json` (HTTP 415 if missing) and one of `{"state":true}`, `{"list":true}` or `{"command":"fit","args":{}}`. HTTP 200 carries the `run` reply for a command or `{ ok: true, result }` for state and list. After 60 seconds without an answer, HTTP 202 carries `{ id, pending: true }`. |
+| `GET /control/result?id=<ID>` | Use the numeric ID from HTTP 202. The server waits up to 60 seconds and returns the answer or another 202. Answers are retained for 60 seconds after completion. Unknown or expired IDs return HTTP 404. |
+
 - **The program's own client** accepts `rnl-viewer-local --control URL ID [--arg KEY=VALUE]… [--json KEY=JSON]…`, or `--list` or `--state` in place of an ID and its arguments. Use `rnl-viewer --control …` for the desktop. Pass the printed token through `RNL_VIEWER_CONTROL` or `--token TOKEN`. `--arg` gives text or the booleans `true` and `false`. `--json` parses the value as JSON. It prints the answer as JSON and exits 0 for `ok: true`, 1 for a refusal or failure returned by the Viewer, 2 for a usage error, and 3 if it could not obtain a response. A reply with `waiting: true` also exits 0. Let the person answer in the Viewer, then check `--state` for the outcome.
 - **The browser page** uses the session key to wait up to 25 seconds for `GET /api/control/next` and returns its answer to `POST /api/control/done`. The long poll lets a hidden tab receive a request while the browser slows its timers.
-- **Limits.** Requests run in arrival order, one at a time. Up to 16 may be queued or running and up to 10 are accepted per second (429 above either limit). When no page is ready, the program immediately returns 409 (`no-page`). A page reload fails the command it was running.
+- **Queue limits.** Requests submitted to `POST /control` run in arrival order, one at a time. Up to 16 may be queued or running and up to 10 are accepted per second (429 above either limit). When no page is ready, the program immediately returns 409 (`no-page`). A page reload fails the command it was running.
 
 Each command an agent runs is said in the status bar for three seconds, *An agent ran Show Usages.*, so that the person sees what was done.
 
