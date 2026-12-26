@@ -467,15 +467,9 @@ R2 b 0 2k
         // With preview_files, comments written during preview layer above solves.written() while keeping the solved layout.
         let mut preview_files = HashMap::new();
         preview_files.insert("top.sp".to_string(), solved_with_comment.to_string());
-        let updated_doc = build_export_document(
-            "/work/top.sp",
-            &provider,
-            &options,
-            None,
-            Some(&written),
-            Some(&preview_files),
-        )
-        .unwrap();
+        let updated_doc =
+            build_export_document("/work/top.sp", &provider, &options, None, Some(&written), Some(&preview_files))
+                .unwrap();
         let all_opts: CommentExportOptions = serde_json::from_value(serde_json::json!({
             "status": "open",
             "dark": false,
@@ -483,8 +477,7 @@ R2 b 0 2k
             "recolor_base": false
         }))
         .unwrap();
-        let updated_svg =
-            render_level_svg(&updated_doc, &updated_doc.levels[0], &overlays, Some(all_opts)).unwrap();
+        let updated_svg = render_level_svg(&updated_doc, &updated_doc.levels[0], &overlays, Some(all_opts)).unwrap();
         assert!(updated_svg.contains("data-comment=\"preview-new\""));
         assert!(view_box(&updated_svg)[2] >= view_box(&solved_svg)[2] - 1.0);
 
@@ -497,8 +490,7 @@ R2 b 0 2k
             "recolor_base": false
         }))
         .unwrap();
-        let cropped =
-            render_level_svg(&updated_doc, &updated_doc.levels[0], &overlays, Some(crop_opts)).unwrap();
+        let cropped = render_level_svg(&updated_doc, &updated_doc.levels[0], &overlays, Some(crop_opts)).unwrap();
         assert!(cropped.contains("data-comment=\"preview-new\""));
         assert!(view_box(&cropped)[2] < view_box(&updated_svg)[2] * 0.7);
     }
@@ -539,15 +531,8 @@ R1 x y 1k
         let options = rnl_view::BuildOptions { flylines: true, ..Default::default() };
 
         // Single-file solve preview (file = Some("sub.inc")) returns only sub.inc's level at index 0.
-        let single_doc = build_export_document(
-            "/work/top.sp",
-            &provider,
-            &options,
-            Some("sub.inc"),
-            Some(&written),
-            None,
-        )
-        .unwrap();
+        let single_doc =
+            build_export_document("/work/top.sp", &provider, &options, Some("sub.inc"), Some(&written), None).unwrap();
         assert_eq!(single_doc.levels.len(), 1);
         assert_eq!(single_doc.levels[0].title, "sub");
         let opts: CommentExportOptions = serde_json::from_value(serde_json::json!({
@@ -563,8 +548,7 @@ R1 x y 1k
         assert!(single_svg.contains("data-comment=\"sub-c1\""));
 
         // Solve All preview (file = None) returns every level of the whole document.
-        let whole_doc =
-            build_export_document("/work/top.sp", &provider, &options, None, Some(&written), None).unwrap();
+        let whole_doc = build_export_document("/work/top.sp", &provider, &options, None, Some(&written), None).unwrap();
         let titles: Vec<&str> = whole_doc.levels.iter().map(|l| l.title.as_str()).collect();
         assert!(titles.contains(&"top.sp"), "expected top.sp in {titles:?}");
         assert!(titles.contains(&"sub"), "expected sub in {titles:?}");
