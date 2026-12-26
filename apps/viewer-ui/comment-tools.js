@@ -6,7 +6,7 @@
 
 import { modal } from "./dialog.js";
 import { anchorOf } from "./comment-actions.js";
-import { setCommentDraft, setSketchPreview } from "./comment-marks.js";
+import { commentMarksShown, setCommentDraft, setCommentMarks, setSketchPreview } from "./comment-marks.js";
 import {
   beginStroke, cancelSketch, cancelStroke, finishSketch, finishStroke,
   redoSketch, setSketchLayer, sketchState, undoSketch,
@@ -224,7 +224,7 @@ function renderSketchToolbar() {
   const state = sketchState();
   const activeLayer = layerKey(state.layer);
   const labels = layerLabels();
-  const visible = Boolean(doc && view && (isSketchTool(tool) || state.mode !== "idle"));
+  const visible = Boolean(doc && view && commentMarksShown() && (isSketchTool(tool) || state.mode !== "idle"));
   sketchBar.hidden = !visible;
   sketchBar.dataset.layer = activeLayer;
   setAttr(sketchBar, "aria-label", m("Sketch tools"));
@@ -297,6 +297,7 @@ function cancelActiveSketchStroke(releaseCapture = true) {
 export function toggleCommentTool(kind) {
   if (!TOOLS.includes(kind) || !doc || !view) return;
   if (tool === kind) return stopTool();
+  if (!commentMarksShown()) setCommentMarks(true);
   stopTool();
   clearDrawnMark();
   tool = kind;
@@ -675,6 +676,7 @@ for (const type of ["pointerup", "pointercancel"]) {
 window.addEventListener("document-shown", renderSketchToolbar);
 window.addEventListener("sketch-changed", renderSketchToolbar);
 window.addEventListener("comments-changed", () => {
+  if (!commentMarksShown()) stopTool();
   renderLayersBar();
   renderSketchToolbar();
 });

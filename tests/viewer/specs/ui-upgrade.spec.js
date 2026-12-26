@@ -237,6 +237,7 @@ test("full-mode vertical floating toolbar works, stays non-overlapping in Minima
     "viewer-usages",
     "viewer-groups",
     "viewer-currents",
+    "viewer-comments",
   ]);
   await expect(bar.locator(".toolbar-sep")).toHaveCount(1);
   await expect(page.locator("#viewer-solve")).toHaveCount(0);
@@ -296,6 +297,21 @@ test("full-mode vertical floating toolbar works, stays non-overlapping in Minima
   await page.keyboard.press("Shift+R");
   await expect(currentsBtn).toHaveAttribute("aria-pressed", "false");
   expect(await page.evaluate(() => window.viewer.checked("toggle-currents"))).toBe(false);
+
+  const commentsBtn = page.locator("#viewer-comments");
+  await expect(commentsBtn).toHaveAttribute("title", "Show comments");
+  await expect(commentsBtn).toHaveAttribute("aria-label", "Show comments");
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "true");
+  await commentsBtn.click();
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-comment-marks"))).toBe(false);
+  // Single-key C stays unbound and must not toggle comment visibility.
+  await page.locator("#canvas").click({ position: { x: 8, y: 8 } });
+  await page.keyboard.press("c");
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "false");
+  await page.evaluate(() => window.viewer.command("toggle-comment-marks"));
+  await expect(commentsBtn).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => window.viewer.checked("toggle-comment-marks"))).toBe(true);
 
   // Minimal mode hides #viewer-toolbar and shows #minimal-toolbar with zero overlap
   await page.keyboard.press("m");

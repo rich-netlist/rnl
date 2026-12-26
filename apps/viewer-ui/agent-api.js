@@ -521,9 +521,10 @@ async function runNow(id, args) {
   }
   const image = {};
   if (id === "export-svg" || id === "export-png") {
+    image.programmatic = true;
     for (const key of ["comments", "thread", "layer", "crop"]) if (args[key] !== undefined) image[key] = args[key];
     if (image.thread === "" || image.layer === "" || (image.crop !== undefined && (image.crop !== "context" || !image.thread))
-        || (image.comments === false && (image.thread || image.layer))) {
+        || (image.comments === false && (image.thread !== undefined || image.layer !== undefined || image.crop !== undefined))) {
       return failure("invalid-args", "Use a comment thread for a context crop and enable comment overlays.");
     }
   }

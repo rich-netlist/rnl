@@ -84,10 +84,14 @@ test("a card points to its object through drag, pan and zoom without replacing t
   const corner = await viewer.point(182, -42);
   expect(Math.max(Math.abs(end[0] - anchor.x), Math.abs(end[1] - anchor.y))).toBeCloseTo(corner.x - anchor.x, 2);
   await command(page, "toggle-comment-marks");
+  await expect(card).toBeHidden();
   await expect(line).toHaveCount(0);
   await expect(highlight(page)).toHaveCount(0);
   await command(page, "toggle-comment-marks");
+  await expect(card).toBeVisible();
   await expect(line).toHaveCount(1);
+  await expect(highlight(page)).toHaveCount(1);
+  expect(await card.boundingBox()).toEqual(bounds);
   await card.getByRole("button", { name: "Close" }).click();
   await expect(line).toHaveCount(0);
   await expect(highlight(page)).toHaveCount(0);
@@ -186,3 +190,75 @@ for (const platform of ["web", "desktop"]) {
     await expect(card("point")).toBeVisible();
   });
 }
+
+test("hiding comments hides floating cards while preserving drafts, scroll and positions, and auto-reopens on comment actions", async ({ page, viewer }) => {
+  await viewer.open("comment-anchors", { platform: "desktop" });
+  await command(page, "panel-hide");
+  await command(page, "fit");
+  await badge(page, "part").click();
+  const card = page.locator('.comment-float[data-thread="part"]');
+  const reply = card.locator(".comment-reply-box textarea");
+  await reply.fill("Unsent reply draft");
+  // Make the card scrollable and scroll it down to verify scrollTop restoration across display:none.
+  const scrollTarget = await card.evaluate((el) => {
+    el.style.maxHeight = "120px";
+    el.scrollTop = 40;
+    return el.scrollTop;
+  });
+  expect(scrollTarget).toBeGreaterThan(0);
+  const head = await card.locator(".comment-card-top").boundingBox();
+  await viewer.drag({ x: head.x + 40, y: head.y + 8 }, { x: 760, y: 380 });
+  const beforeBox = await card.boundingBox();
+
+  // Toggle comments off from the floating toolbar button: marks, links, highlights and floating cards all hide.
+  const toggleBtn = page.locator("#viewer-comments");
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#canvas g.comment-marks")).toHaveCount(0);
+  await expect(page.locator("#canvas .comment-link")).toHaveCount(0);
+  await expect(highlight(page)).toHaveCount(0);
+  await expect(card).toBeHidden();
+
+  // Delete key while hidden must not delete the hidden card's comment.
+  await page.locator("#canvas").focus();
+  await page.keyboard.press("Delete");
+  expect(await viewer.calls("editComments")).toEqual([]);
+
+  // Toggle comments back on: card, position, scrollTop, draft, highlight and connector all restore.
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(card).toBeVisible();
+  await expect(reply).toHaveValue("Unsent reply draft");
+  expect(await card.boundingBox()).toEqual(beforeBox);
+  expect(await card.evaluate((el) => el.scrollTop)).toBe(scrollTarget);
+  await expect(page.locator("#canvas .comment-link")).toHaveCount(1);
+  await expect(highlight(page)).toHaveCount(1);
+
+  // Auto-reopen 1: picking a thread from the Comments sidebar while comments are hidden turns comments back on.
+  await card.locator(".comment-close").click();
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+  await command(page, "panel-comments");
+  await page.locator('#comments-list [data-thread="part"]').click({ position: { x: 80, y: 12 } });
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#canvas g.comment-marks")).toHaveCount(1);
+  await expect(page.locator('.comment-float[data-thread="part"]')).toBeVisible();
+  await page.locator('.comment-float[data-thread="part"] .comment-close').click();
+
+  // Auto-reopen 2: starting a new comment while hidden turns comments back on and shows the composer.
+  await command(page, "panel-hide");
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+  await command(page, "comment-selection");
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#comment-float .comment-box textarea")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Auto-reopen 3: enabling a comment drawing tool while hidden turns comments back on.
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+  await command(page, "comment-rectangle");
+  await expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#canvas g.comment-marks")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+});

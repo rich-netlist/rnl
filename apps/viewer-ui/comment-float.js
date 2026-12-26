@@ -3,7 +3,7 @@
 import { pickSketch } from "./comment-sketch.js";
 import { addComment } from "./comment-actions.js";
 import { closeMenu, composerCard, handleDeleteCommentKey, isSaveKey, newDraft, threadCard } from "./comment-card.js";
-import { anchorBox, positionLink, setCommentCard } from "./comment-marks.js";
+import { anchorBox, commentMarksShown, positionLink, setCommentCard, setCommentMarks } from "./comment-marks.js";
 import { activeThread, levelKey, postedThreadKey, setActiveThread, targetObject, shownThreads, threadsOf } from "./comments.js";
 import { objectBox, onScreen } from "./drawing.js";
 import { hideTip } from "./hover.js";
@@ -14,12 +14,14 @@ const canvas = $("canvas");
 const app = $("app");
 const stack = document.createElement("div");
 stack.className = "comment-floats";
+stack.hidden = !commentMarksShown();
 canvas.append(stack);
 
 const positions = new Map(); // level -> thread key -> { file, left, top, scroll }
 const cards = new Map(); // visible thread key -> element; null is the single new-comment composer
 let scope = null;
 let composing = null; // the floating draft, independent of the one in the panel
+let composerScroll = 0;
 
 export const panelOpen = () => {
   const pane = $("pane-comments");
@@ -68,6 +70,7 @@ function close(id, focus = true) {
 }
 
 function move(card, left, top) {
+  if (stack.hidden) return;
   if (!card.dataset.thread) {
     const sheet = canvas.clientWidth < 600;
     card.classList.toggle("sheet", sheet);
@@ -137,7 +140,7 @@ function aboutBox(thread) {
 }
 
 const resize = new ResizeObserver(() => {
-  if (!canvas.clientWidth || !canvas.clientHeight) return;
+  if (stack.hidden || !canvas.clientWidth || !canvas.clientHeight) return;
   for (const card of cards.values()) move(card, card.offsetLeft, card.offsetTop);
 });
 resize.observe(canvas);
@@ -186,21 +189,26 @@ function makeCard(id, rootId) {
   return card;
 }
 
-function renderThread(thread, saved) {
+function renderThread(thread, saved, { restoreScroll = false } = {}) {
   const id = thread.key;
   const existing = cards.get(id);
   const card = existing ?? makeCard(id, thread.root.id);
   const focused = card.contains(document.activeElement) ? document.activeElement : null;
   const key = focused?.closest(".comment-box")?.dataset.key;
-  const scroll = existing ? card.scrollTop : saved.scroll;
+  const scroll = existing && !restoreScroll ? card.scrollTop : saved.scroll;
   const selection = key ? [focused.selectionStart, focused.selectionEnd] : null;
   card.replaceChildren(threadCard(thread, { open: true, close: () => close(id), inlineDelete: true }));
   if (!existing) {
     setCommentCard(id, card);
     if (saved.left !== undefined) move(card, saved.left, saved.top);
     else place(card, aboutBox(thread));
+  } else {
+    move(
+      card,
+      restoreScroll && saved.left !== undefined ? saved.left : card.offsetLeft,
+      restoreScroll && saved.top !== undefined ? saved.top : card.offsetTop,
+    );
   }
-  if (existing) move(card, card.offsetLeft, card.offsetTop);
   card.scrollTop = scroll;
   if (key) {
     const field = card.querySelector(`[data-key="${CSS.escape(key)}"] textarea`);
@@ -210,6 +218,7 @@ function renderThread(thread, saved) {
 }
 
 function openThread({ thread: rootId, threadKey, fromPanel, recordKey }) {
+  if (!commentMarksShown()) setCommentMarks(true);
   const matches = shownThreads(doc?.levels[current]).filter((t) => t.root.id === rootId
     && (threadKey === undefined || t.key === threadKey));
   if (matches.length !== 1) return;
@@ -229,6 +238,7 @@ function openThread({ thread: rootId, threadKey, fromPanel, recordKey }) {
 }
 
 function openNew(about, object) {
+  if (!commentMarksShown()) setCommentMarks(true);
   if (cards.has(null)) detach(null);
   const draft = newDraft(about, "float");
   composing = draft;
@@ -251,43 +261,69 @@ function openNew(about, object) {
   made.focus();
 }
 
+function saveVisibleCardState() {
+  const saved = positions.get(scope);
+  for (const [id, card] of cards) {
+    if (id === null) {
+      composerScroll = card.scrollTop;
+    } else if (saved?.has(id)) {
+      const state = saved.get(id);
+      saved.delete(id);
+      saved.set(id, { ...state, left: card.offsetLeft, top: card.offsetTop, scroll: card.scrollTop });
+    }
+  }
+}
+
 // A different level suspends the visible cards. Re-entering it restores only threads
 // still present in that file. Never keep old DOM callbacks bound to an earlier reading.
 function refresh() {
   closeMenu();
   const next = levelKey();
+  const hide = !commentMarksShown();
+  const wasHidden = stack.hidden;
+  if (hide && !wasHidden) {
+    // Snapshot positions and scroll before display:none resets layout metrics to zero.
+    saveVisibleCardState();
+    if (stack.contains(document.activeElement)) canvas.focus({ preventScroll: true });
+    stack.hidden = true;
+  }
   if (scope !== next) {
-    const saved = positions.get(scope);
-    for (const [id, card] of cards) {
-      if (id !== null) {
-        const state = saved.get(id);
-        saved.delete(id);
-        saved.set(id, { ...state, left: card.offsetLeft, top: card.offsetTop, scroll: card.scrollTop });
-      }
-      detach(id);
-    }
+    if (!stack.hidden) saveVisibleCardState();
+    for (const id of [...cards.keys()]) detach(id);
     scope = next;
   }
   if (!doc) return positions.clear();
-  const saved = positions.get(scope);
-  if (!saved) return;
-  const visible = new Map(shownThreads(doc.levels[current]).map((t) => [t.root, t]));
-  const threads = new Map(threadsOf(doc.levels[current]).map((t) => [t.key, t]));
-  for (const [id, state] of saved) {
-    const thread = threads.get(id);
-    if (!thread || thread.root.file !== state.file) {
-      if (cards.has(id)) close(id, false);
-      saved.delete(id);
-      continue;
-    }
-    if (visible.has(thread.root)) renderThread(visible.get(thread.root), state);
-    else if (cards.has(id)) detach(id);
+  if (hide) {
+    stack.hidden = true;
+    return;
   }
-  if (!saved.size) positions.delete(scope);
+  if (wasHidden) stack.hidden = false;
+  const saved = positions.get(scope);
+  if (saved) {
+    const visible = new Map(shownThreads(doc.levels[current]).map((t) => [t.root, t]));
+    const threads = new Map(threadsOf(doc.levels[current]).map((t) => [t.key, t]));
+    for (const [id, state] of saved) {
+      const thread = threads.get(id);
+      if (!thread || thread.root.file !== state.file) {
+        if (cards.has(id)) close(id, false);
+        saved.delete(id);
+        continue;
+      }
+      if (visible.has(thread.root)) renderThread(visible.get(thread.root), state, { restoreScroll: wasHidden });
+      else if (cards.has(id)) detach(id);
+    }
+    if (!saved.size) positions.delete(scope);
+  }
+  if (wasHidden && cards.has(null)) {
+    const composer = cards.get(null);
+    move(composer, composer.offsetLeft, composer.offsetTop);
+    composer.scrollTop = composerScroll;
+  }
   if (cards.size && !stack.querySelector("#comment-float")) raise([...cards.keys()].at(-1));
 }
 
 window.addEventListener("comment-compose", (e) => {
+  if (!commentMarksShown()) setCommentMarks(true);
   if (panelOpen()) window.dispatchEvent(new CustomEvent("comment-compose-panel", { detail: e.detail }));
   else openNew(e.detail.about, e.detail.object);
 });
@@ -296,7 +332,7 @@ window.addEventListener("viewer-level", refresh);
 window.addEventListener("language-changed", refresh);
 window.addEventListener("comments-changed", refresh);
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Delete" || !cards.size) return;
+  if (e.key !== "Delete" || !cards.size || stack.hidden) return;
   const target = e.target instanceof Element ? e.target : null;
   if (target && target !== document.body && target !== canvas
       && (!canvas.contains(target) || target.closest(".canvas-toolbar, .sketch-toolbar, .comment-tool-hint, .comment-float"))) {

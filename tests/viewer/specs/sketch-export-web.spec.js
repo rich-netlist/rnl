@@ -1,7 +1,7 @@
 // Comment-aware image export (apps/viewer-ui/export-image.js):
-// Default export excludes all comments; opt-in { comments, thread, layer, crop } includes ONLY
-// committed comments in 5-layer light/dark colors (never uncommitted drafts or floating UI),
-// supports context cropping for SVG and PNG, validates arguments, and supports Desktop fallback.
+// Default export follows Show comments (on by default, off when hidden or comments:false);
+// unified core rendering emits committed comments in 5-layer light/dark colors with viewer paper
+// (never uncommitted drafts or floating UI), honors status/hidden layers, and supports context crop.
 
 import fs from "node:fs";
 import { expect, test } from "../viewer.js";
@@ -14,9 +14,11 @@ R1 a 0 1k
 R2 b 0 2k
 R3 c 0 3k
 * @RNL {
+*   $SPAN = @DEFINE(roles=["{members}"]) {};
 *   #R1 @PLACE(0, 0);
 *   #R2 @PLACE(20, 0);
-*   #R3 @PLACE(40, 0)
+*   #R3 @PLACE(40, 0);
+*   %span = {#R1 #R3} @AS $SPAN
 * }
 * @RNL(type="comment", id="ink-red", anchor="#R1", layer="red", text="check R1") {
 *   @LINE(cap="round", join="round") {(-1, 2) (1, 2) (1, 3)};
@@ -26,6 +28,9 @@ R3 c 0 3k
 * }
 * @RNL(type="comment", id="ink-purple", anchor="#R2", text="default layer") {
 *   @LINE(cap="round", join="round") {(-1, -2) (1, -2)};
+* }
+* @RNL(type="comment", id="ink-resolved", anchor="#R2", status="resolved", text="resolved note") {
+*   @RECTANGLE {(-2, 1) (2, 3)};
 * }
 .end
 `;
@@ -81,7 +86,7 @@ function viewBoxOf(svgText) {
   return m ? m[1].trim().split(/\s+/).map(Number) : null;
 }
 
-test("default export excludes comments; comments:true exports committed marks in light/dark and never leaks drafts or UI", async ({ page }) => {
+test("default export follows Show comments, comments:false excludes comments, and light/dark paper never leaks drafts or UI", async ({ page }) => {
   await open(page);
   expect(await page.evaluate(async () => (await import("./export-image.js")).supportsCommentExport)).toBe(true);
 
@@ -96,40 +101,55 @@ test("default export excludes comments; comments:true exports committed marks in
   await expect(page.locator("#sketch-toolbar")).toBeVisible();
   await expect(page.locator('.comment-float[data-thread="ink-red"]')).toBeVisible();
 
-  // 1. Default export excludes ALL comments.
-  const plainSvg = (await runExport(page, "export-svg", { path: "plain.svg" })).bytes.toString();
+  // 1. Default export while comments are shown includes visible open comments (never resolved, green draft, or UI).
+  const defaultSvg = (await runExport(page, "export-svg", { path: "default.svg" })).bytes.toString();
+  expect(defaultSvg).toContain('class="comment-marks"');
+  expect(defaultSvg).toContain('class="comment-badge"');
+  expect(defaultSvg).toContain('data-comment="ink-red"');
+  expect(defaultSvg).toContain('data-comment="ink-blue"');
+  expect(defaultSvg).toContain('data-comment="ink-purple"');
+  expect(defaultSvg).not.toContain('data-comment="ink-resolved"');
+  expect(defaultSvg).toContain("#d6334c");
+  expect(defaultSvg).toContain("#0b7285");
+  expect(defaultSvg).toContain("#7048e8");
+  expect(defaultSvg).not.toContain("#2b8a3e");
+  expect(defaultSvg).not.toContain("sketch-toolbar");
+  expect(defaultSvg).not.toContain("comment-float");
+
+  const defaultPng = await countPixels(page, (await runExport(page, "export-png", { path: "default.png" })).bytes);
+  expect(defaultPng.red).toBeGreaterThan(20);
+  expect(defaultPng.blue).toBeGreaterThan(20);
+  expect(defaultPng.green).toBe(0);
+
+  // 2. Explicit comments:false excludes ALL comments even when comment marks are shown.
+  const plainSvg = (await runExport(page, "export-svg", { path: "plain.svg", comments: false })).bytes.toString();
   expect(plainSvg).not.toContain("data-comment=");
   expect(plainSvg).not.toContain("#d6334c");
   expect(plainSvg).not.toContain("#2b8a3e");
-  const plainPng = await countPixels(page, (await runExport(page, "export-png", { path: "plain.png" })).bytes);
+  const plainPng = await countPixels(page, (await runExport(page, "export-png", { path: "plain.png", comments: false })).bytes);
   expect(plainPng.red).toBe(0);
   expect(plainPng.blue).toBe(0);
   expect(plainPng.green).toBe(0);
 
-  // 2. Light theme comments:true includes committed red/blue/purple, never green draft or UI.
-  const lightSvg = (await runExport(page, "export-svg", { path: "light.svg", comments: true })).bytes.toString();
-  expect(lightSvg).toContain('data-comment="ink-red"');
-  expect(lightSvg).toContain('data-comment="ink-blue"');
-  expect(lightSvg).toContain('data-comment="ink-purple"');
-  expect(lightSvg).toContain("#d6334c");
-  expect(lightSvg).toContain("#0b7285");
-  expect(lightSvg).toContain("#7048e8");
-  expect(lightSvg).not.toContain("#2b8a3e");
-  expect(lightSvg).not.toContain("sketch-toolbar");
-  expect(lightSvg).not.toContain("comment-float");
+  // 3. Toggling comments off hides them from default export, while comments:true still exports them.
+  await page.locator("#viewer-comments").click();
+  await expect(page.locator("#viewer-comments")).toHaveAttribute("aria-pressed", "false");
+  const hiddenDefaultSvg = (await runExport(page, "export-svg", { path: "hidden-default.svg" })).bytes.toString();
+  expect(hiddenDefaultSvg).not.toContain("data-comment=");
+  const forcedOnSvg = (await runExport(page, "export-svg", { path: "forced-on.svg", comments: true })).bytes.toString();
+  expect(forcedOnSvg).toContain('data-comment="ink-red"');
+  await page.locator("#viewer-comments").click();
+  await expect(page.locator("#viewer-comments")).toHaveAttribute("aria-pressed", "true");
 
-  const lightPng = await countPixels(page, (await runExport(page, "export-png", { path: "light.png", comments: true })).bytes);
-  expect(lightPng.red).toBeGreaterThan(20);
-  expect(lightPng.blue).toBeGreaterThan(20);
-  expect(lightPng.green).toBe(0);
-
-  // 3. Dark theme comments:true uses dark palette and dark backdrop, still zero uncommitted draft.
+  // 4. Dark theme uses Viewer's exact --drawing-background (#18181c), dark comment palette, dark-bubble ink (#111317), and zero draft.
   await page.evaluate(() => window.viewer.command("background-dark"));
   const darkSvg = (await runExport(page, "export-svg", { path: "dark.svg", comments: true })).bytes.toString();
-  expect(darkSvg).toContain("#17191d");
+  expect(darkSvg).toContain("#18181c");
   expect(darkSvg).toContain("#ff6b7f");
   expect(darkSvg).toContain("#3bc9db");
   expect(darkSvg).toContain("#9775fa");
+  expect(darkSvg).toContain('class="comment-badge"');
+  expect(darkSvg).toContain('fill="#111317"');
   expect(darkSvg).not.toContain("#69db7c");
 });
 
@@ -179,45 +199,64 @@ test("layer filter, thread context crop (SVG and PNG), and invalid-option reject
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("desktop fallback (without shell.commentSvg) exports committed comments with crop and excludes drafts", async ({ page }) => {
+test("unified shell.exportSvg honors status filter, hidden color layers, resolved fade and context crop without shell.commentSvg", async ({ page }) => {
   await open(page);
   const fullSvg = (await runExport(page, "export-svg", { path: "full.svg", comments: true })).bytes.toString();
   const fullVb = viewBoxOf(fullSvg);
 
+  // Remove shell.commentSvg to verify export-image.js routes strictly through unified shell.exportSvg.
   await page.evaluate(async () => {
     const { shell } = await import("./shell.js");
     shell.commentSvg = undefined;
-    window.sketch.setSketchLayer("green");
-    window.sketch.beginStroke("pen");
-    window.sketch.finishStroke([{ kind: "LINE", points: [[10, 5], [16, 5]], text: null, params: { cap: "round", join: "round" } }]);
   });
 
-  const fbSvg = (await runExport(page, "export-svg", {
-    path: "fallback.svg", comments: true, thread: "ink-red", crop: "context",
+  // 1. Status "all" includes resolved thread with faded opacity; "resolved" exports only resolved.
+  await page.evaluate(async () => {
+    const { setThreadStatus } = await import("./comments.js");
+    setThreadStatus("all", { persist: false });
+  });
+  const allSvg = (await runExport(page, "export-svg", { path: "all.svg" })).bytes.toString();
+  expect(allSvg).toContain('data-comment="ink-red"');
+  expect(allSvg).toContain('data-comment="ink-resolved"');
+  expect(allSvg).toContain('opacity="0.35"');
+
+  await page.evaluate(async () => {
+    const { setThreadStatus } = await import("./comments.js");
+    setThreadStatus("resolved", { persist: false });
+  });
+  const resolvedSvg = (await runExport(page, "export-svg", { path: "resolved.svg" })).bytes.toString();
+  expect(resolvedSvg).toContain('data-comment="ink-resolved"');
+  expect(resolvedSvg).not.toContain('data-comment="ink-red"');
+
+  // 2. Hidden color layers exclude that layer in UI-following export, while explicit layer still exports it.
+  await page.evaluate(async () => {
+    const { setThreadStatus, setLayerVisible } = await import("./comments.js");
+    setThreadStatus("open", { persist: false });
+    setLayerVisible("blue", false);
+  });
+  const withoutBlue = (await runExport(page, "export-svg", { path: "no-blue.svg" })).bytes.toString();
+  expect(withoutBlue).toContain('data-comment="ink-red"');
+  expect(withoutBlue).not.toContain('data-comment="ink-blue"');
+  const explicitBlue = (await runExport(page, "export-svg", { path: "explicit-blue.svg", layer: "blue" })).bytes.toString();
+  expect(explicitBlue).toContain('data-comment="ink-blue"');
+  expect(explicitBlue).not.toContain('data-comment="ink-red"');
+
+  // 3. Explicit thread ID exports even a resolved thread with context crop and compact viewBox,
+  // and enabling wide usage frames must not cause setOut() to expand the cropped viewBox back to the full level.
+  await page.evaluate(() => window.viewer.command("toggle-usages"));
+  const croppedResolved = (await runExport(page, "export-svg", {
+    path: "crop-resolved.svg", comments: true, thread: "ink-resolved", crop: "context",
   })).bytes.toString();
-  expect(fbSvg).toContain('data-comment="ink-red"');
-  expect(fbSvg).toContain("#d6334c");
-  expect(fbSvg).not.toContain('data-comment="ink-blue"');
-  expect(fbSvg).not.toContain("#2b8a3e");
-  expect(fbSvg).not.toContain("sketch-toolbar");
-  expect(viewBoxOf(fbSvg)[2]).toBeLessThan(fullVb[2] * 0.7);
-  const left = await page.evaluate(async () => {
-    const { doc, current } = await import("./state.js");
-    const { targetObject } = await import("./comments.js");
-    const { objectBox } = await import("./drawing.js");
-    const level = doc.levels[current];
-    const red = level.comments.find(c => c.id === "ink-red");
-    const anchor = objectBox(targetObject(doc, level.host, red.target));
-    return Math.min(red.bounds[0] * level.scale, anchor.x0) - 8 * level.scale;
-  });
-  expect(viewBoxOf(fbSvg)[0]).toBeCloseTo(left, 5);
+  expect(croppedResolved).toContain('data-comment="ink-resolved"');
+  expect(croppedResolved).not.toContain('data-comment="ink-red"');
+  expect(viewBoxOf(croppedResolved)[2]).toBeLessThan(fullVb[2] * 0.7);
+  await page.evaluate(() => window.viewer.command("toggle-usages"));
 
-  const fbPng = await countPixels(page, (await runExport(page, "export-png", {
-    path: "fallback-blue.png", comments: true, layer: "blue",
+  const cropPng = await countPixels(page, (await runExport(page, "export-png", {
+    path: "crop-red.png", comments: true, thread: "ink-red", crop: "context",
   })).bytes);
-  expect(fbPng.blue).toBeGreaterThan(20);
-  expect(fbPng.red).toBe(0);
-  expect(fbPng.green).toBe(0);
+  expect(cropPng.red).toBeGreaterThan(20);
+  expect(cropPng.blue).toBe(0);
 });
 
 test("solve preview exports and lists comments committed during preview, not the stale solve snapshot", async ({ page }) => {

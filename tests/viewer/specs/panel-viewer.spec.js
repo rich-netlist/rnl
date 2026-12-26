@@ -299,10 +299,17 @@ test("preserves #k=, authenticates via HMAC without sending raw key, locks minim
       "minimal-usages",
       "minimal-groups",
       "minimal-currents",
+      "minimal-comments",
       "minimal-comment-pen",
       "minimal-comment-tools",
       "panel-sync-button",
     ]);
+    await expect(page.locator("#minimal-comments")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#minimal-comments")).toHaveAttribute("title", "Show comments");
+    // Distinct iconography: Show comments (speech bubble with text lines) vs Draw a mark (dashed rect + arrow).
+    expect(await page.locator("#minimal-comments svg").innerHTML())
+      .not.toBe(await page.locator("#minimal-comment-tools svg").innerHTML());
+    await expect(page.locator("#minimal-comment-tools svg rect")).toHaveCount(1);
     await expect(page.locator(".minimal-toolbar > .toolbar-sep")).toHaveCount(2);
     await expect(page.locator("#minimal-comment-pen")).toBeVisible();
     await expect(page.locator("#minimal-comment-pen")).toBeDisabled();
@@ -1874,7 +1881,7 @@ test("panel sidebar toolbar provides all 8 base buttons + comment/sync controls 
       color: getComputedStyle(el).color,
     }))).toEqual({ bg: "rgb(44, 63, 88)", color: "rgb(143, 180, 230)" });
 
-    // At 420x320 (<= 390px breakpoint), all 11 buttons stay inside #canvas and the sync popover opens downward with full height.
+    // At 420x320 (<= 430px breakpoint), all 12 buttons stay inside #canvas and the sync popover opens downward with full height.
     await page.setViewportSize({ width: 420, height: 320 });
     expect(await page.locator(".minimal-toolbar").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
     expect(await page.locator(".minimal-toolbar > .toolbar-sep").first().evaluate((el) => ({
@@ -1889,7 +1896,7 @@ test("panel sidebar toolbar provides all 8 base buttons + comment/sync controls 
           return { id: b.id, x: r.x, y: r.y, right: r.right, bottom: r.bottom };
         }),
       );
-      expect(boxes).toHaveLength(11);
+      expect(boxes).toHaveLength(12);
       for (const box of boxes) {
         expect(box.x, box.id).toBeGreaterThanOrEqual(canvasBox.x - 0.5);
         expect(box.y, box.id).toBeGreaterThanOrEqual(canvasBox.y - 0.5);

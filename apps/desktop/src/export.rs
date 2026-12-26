@@ -10,6 +10,65 @@ use rnl_runtime::source::Layered;
 
 use crate::{files, formats, library, menu, settings, solve};
 
+/// Comment overlay options passed from the viewer to [`export_svg`].
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommentExportOptions {
+    #[serde(flatten)]
+    pub filter: rnl_view::review::Filter,
+    #[serde(default)]
+    pub crop: Option<String>,
+    #[serde(default)]
+    pub dark: bool,
+    #[serde(default)]
+    pub paper: Option<String>,
+    #[serde(default)]
+    pub recolor_base: Option<bool>,
+}
+
+impl CommentExportOptions {
+    fn draw_options(&self) -> Result<rnl_view::review::ReviewDrawOptions, String> {
+        let crop = match self.crop.as_deref() {
+            None => false,
+            Some("context") if self.filter.id.is_some() => true,
+            Some("context") => return Err("crop \"context\" requires a comment id".into()),
+            Some(other) => return Err(format!("unknown comment crop: {other:?}")),
+        };
+        let options = rnl_view::review::ReviewDrawOptions {
+            crop,
+            dark: self.dark,
+            paper: self.paper.clone(),
+            recolor_base: self.recolor_base.unwrap_or(self.dark),
+        };
+        options.validate()?;
+        Ok(options)
+    }
+}
+
+/// Render `shown` with `overlays` and optional core comment overlays constrained to `shown`.
+pub(crate) fn render_level_svg(
+    doc: &rnl_view::Document,
+    shown: &rnl_view::Level,
+    overlays: &rnl_view::OverlayOptions,
+    comments: Option<CommentExportOptions>,
+) -> Result<String, String> {
+    let base = rnl_view::overlays::svg(shown, overlays)?;
+    let Some(mut comments) = comments else {
+        return Ok(base);
+    };
+    let draw_opts = comments.draw_options()?;
+    comments.filter.level = Some(shown.title.clone());
+    comments.filter.host = Some(shown.host);
+    let selected = rnl_view::review::select(doc, &comments.filter)?;
+    let Some(item) = selected.into_iter().find(|s| std::ptr::eq(s.level, shown)) else {
+        if let Some(id) = &comments.filter.id {
+            return Err(format!("no comment matches {id}"));
+        }
+        return Ok(base);
+    };
+    rnl_view::review::svg_with(doc, &item, base, &draw_opts)
+}
+
 /// The SVG of `levels[level]` of the reading of `file` of the document at `path`, or of `text` held as the file
 /// `name`, or of the entry's own file when `file` is None, read as the page reads it (reading.rs), with
 /// `overlays`. `title` must name that level, as the page's document does: a document that is not the one shown is
@@ -35,6 +94,7 @@ pub async fn export_svg(
     level: usize,
     title: String,
     overlays: rnl_view::OverlayOptions,
+    comments: Option<CommentExportOptions>,
     preview: Option<bool>,
     unit: Option<crate::units::Unit>,
     bindings: Option<Vec<rnl_view::RequestBinding>>,
@@ -43,6 +103,9 @@ pub async fn export_svg(
     context: Option<serde_json::Value>,
     remote: Option<bool>,
 ) -> Result<String, String> {
+    if let Some(comments) = &comments {
+        comments.draw_options()?;
+    }
     let is_remote = remote.unwrap_or(false);
     let (paths, library) = if is_remote { (Vec::new(), None) } else { (settings.paths()?, Some(library.snapshot()?)) };
     let solved = if preview == Some(true) {
@@ -102,7 +165,7 @@ pub async fn export_svg(
                         "level {title} has changed since the document was loaded: reload or reopen the file and export again"
                     )
                 })?;
-                rnl_view::overlays::svg(shown, &overlays)
+                render_level_svg(&doc, shown, &overlays, comments)
             },
         )
     })
@@ -163,11 +226,153 @@ fn decode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use super::{decode, render_level_svg, CommentExportOptions};
+    use rnl_runtime::source::MemoryProvider;
+
+    const SAMPLE: &str = "\
+* desktop-export-comments
+* @RNL(type=\"header\") { @VERSION(\"0.4\") }
+R1 a b 1k
+R2 b 0 2k
+* @RNL {
+*   #R1 @PLACE(0, 0);
+*   #R2 @PLACE(20, 0);
+* }
+* @RNL(type=\"comment\", id=\"open-red\", anchor=\"#R1\", layer=\"red\", text=\"Check R1\") {
+*   @LINE(cap=\"round\", join=\"round\") {(-1, 2) (2, 2)};
+* }
+* @RNL(type=\"comment\", id=\"open-blue\", anchor=\"#R2\", layer=\"blue\", text=\"Check R2\") {
+*   @LINE(cap=\"round\", join=\"round\") {(-1, -2) (2, -2)};
+* }
+* @RNL(type=\"comment\", id=\"done-purple\", anchor=\"#R1\", status=\"resolved\", text=\"Done\") {
+*   @RECTANGLE {(-2, -1) (2, 1)};
+* }
+.subckt child x y
+R3 x y 10k
+* @RNL {
+*   #R3 @PLACE(0, 0);
+* }
+* @RNL(type=\"comment\", id=\"child-note\", anchor=\"#R3\", text=\"Child\") {
+*   @LINE {(0, 1) (2, 1)};
+* }
+.ends
+X1 a 0 child
+.end
+";
+
+    fn build_sample() -> rnl_view::Document {
+        let files = MemoryProvider::new().with("top.sp", SAMPLE);
+        let options = rnl_view::BuildOptions { flylines: true, ..Default::default() };
+        rnl_view::build("top.sp", &files, &options).expect("build sample")
+    }
+
+    fn view_box(svg: &str) -> [f64; 4] {
+        let raw = svg.split_once("viewBox=\"").unwrap().1.split('"').next().unwrap();
+        let nums: Vec<f64> = raw.split_whitespace().map(|n| n.parse().unwrap()).collect();
+        [nums[0], nums[1], nums[2], nums[3]]
+    }
 
     #[test]
     fn names_are_decoded_as_encode_uri_component_wrote_them() {
         assert_eq!(decode("top%20%E7%94%B5%E8%B7%AF-amp.svg"), "top 电路-amp.svg");
         assert_eq!(decode("a%2"), "a%2");
+    }
+
+    #[test]
+    fn render_level_svg_without_comments_omits_comment_marks() {
+        let doc = build_sample();
+        let shown = &doc.levels[0];
+        let svg = render_level_svg(&doc, shown, &rnl_view::OverlayOptions::default(), None).unwrap();
+        assert!(!svg.contains("comment-marks"));
+        assert!(!svg.contains("data-comment="));
+    }
+
+    #[test]
+    fn render_level_svg_applies_status_hidden_layers_and_dark_paper() {
+        let doc = build_sample();
+        let shown = &doc.levels[0];
+        let overlays = rnl_view::OverlayOptions::default();
+
+        let open_only: CommentExportOptions = serde_json::from_value(serde_json::json!({
+            "status": "open",
+            "hidden_layers": ["blue"],
+            "dark": true,
+            "paper": "#18181c",
+            "recolor_base": false
+        }))
+        .unwrap();
+        let svg = render_level_svg(&doc, shown, &overlays, Some(open_only)).unwrap();
+        assert!(svg.contains("class=\"comment-marks\""));
+        assert!(svg.contains("class=\"comment-badge\""));
+        assert!(svg.contains("data-comment=\"open-red\""));
+        assert!(!svg.contains("data-comment=\"open-blue\""));
+        assert!(!svg.contains("data-comment=\"done-purple\""));
+        assert!(svg.contains("#ff6b7f"));
+        assert!(svg.contains("#18181c"));
+
+        let all_statuses: CommentExportOptions = serde_json::from_value(serde_json::json!({
+            "status": "all",
+            "dark": false,
+            "paper": "#ffffff",
+            "recolor_base": false
+        }))
+        .unwrap();
+        let svg_all = render_level_svg(&doc, shown, &overlays, Some(all_statuses)).unwrap();
+        assert!(svg_all.contains("data-comment=\"open-red\""));
+        assert!(svg_all.contains("data-comment=\"open-blue\""));
+        assert!(svg_all.contains("data-comment=\"done-purple\""));
+        assert!(svg_all.contains("opacity=\"0.35\""));
+        assert!(!svg_all.contains("data-comment=\"child-note\""));
+    }
+
+    #[test]
+    fn render_level_svg_crops_context_and_rejects_invalid_or_cross_level_requests() {
+        let doc = build_sample();
+        let shown = &doc.levels[0];
+        let overlays = rnl_view::OverlayOptions::default();
+
+        let full = render_level_svg(&doc, shown, &overlays, None).unwrap();
+        let crop_opts: CommentExportOptions = serde_json::from_value(serde_json::json!({
+            "id": "open-red",
+            "status": "all",
+            "crop": "context",
+            "dark": false,
+            "paper": "#ffffff",
+            "recolor_base": false
+        }))
+        .unwrap();
+        let cropped = render_level_svg(&doc, shown, &overlays, Some(crop_opts)).unwrap();
+        assert!(cropped.contains("data-comment=\"open-red\""));
+        assert!(!cropped.contains("data-comment=\"open-blue\""));
+        assert!(view_box(&cropped)[2] < view_box(&full)[2]);
+
+        // Caller cannot select a comment on a different level by overriding filter.level/host.
+        let cross_level: CommentExportOptions = serde_json::from_value(serde_json::json!({
+            "id": "child-note",
+            "level": "child",
+            "host": doc.levels[1].host
+        }))
+        .unwrap();
+        let err = render_level_svg(&doc, shown, &overlays, Some(cross_level)).unwrap_err();
+        assert!(err.contains("no comment matches child-note"), "unexpected error: {err}");
+
+        let crop_without_id: CommentExportOptions = serde_json::from_value(serde_json::json!({
+            "crop": "context"
+        }))
+        .unwrap();
+        assert!(render_level_svg(&doc, shown, &overlays, Some(crop_without_id)).is_err());
+
+        let bad_crop: CommentExportOptions = serde_json::from_value(serde_json::json!({
+            "id": "open-red",
+            "crop": "tight"
+        }))
+        .unwrap();
+        assert!(render_level_svg(&doc, shown, &overlays, Some(bad_crop)).is_err());
+
+        let bad_paper: CommentExportOptions = serde_json::from_value(serde_json::json!({
+            "paper": "white"
+        }))
+        .unwrap();
+        assert!(render_level_svg(&doc, shown, &overlays, Some(bad_paper)).is_err());
     }
 }
