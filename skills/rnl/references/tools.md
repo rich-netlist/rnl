@@ -45,7 +45,7 @@ rnl render circuit.sp -o drawings --usages all --usage-roles --currents --overla
 ```
 
 `semantic` shows only usages with no drawing of their own or in descendants; `all`
-includes virtual symbols and drawing wrappers. All export overlays default off, preserving
+includes virtual symbols and drawing wrappers. CLI inspection overlays default off, preserving
 the original SVG bytes. These are inspection aids, independent of language styles and solver
 constraints. An optional JSON style file accepts `palette` (nonempty hex colors), `width`
 (positive SVG pixels), `dashes` (positive dash/gap lengths; `[]` for solid) and
@@ -62,6 +62,12 @@ oriented terminal exits; unspecified or unplaced/directionless pins have none. D
 ports use explicit `$IO_PORT` symbols on the port net: `in` points into the circuit from the tag.
 Viewer keeps its own usage colors, visibility and selection preferences. View > Show Current
 Directions starts off and remembers its state.
+
+For a [comment review](comments.md#reading-a-sketch), Core 0.7.0 supports
+`rnl render FILE -o DIR --comments` for all statuses. On `main`, use
+`--comment-status open|resolved|all` to enable marks and thread counts and
+select a status in one step. For example, `rnl render FILE -o DIR --comment-status open --png`
+shows only open threads. Check `rnl --help` for the option before using it.
 
 ## Reading the standard source
 
@@ -538,6 +544,21 @@ or generate a netlist does not require installing an application.
 Use the session showing the user's netlist. If you can run JavaScript in that
 page, use `window.rnlViewer`. With only a shell, connect to the existing window
 when possible or launch a session with control enabled.
+
+### Export a drawing with or without comments
+
+Viewer 0.7.1 omits comments by default. On `main`, Desktop, Web, Local and Panel
+use the core for SVG and PNG comment overlays. The menu and `export-svg` /
+`export-png` follow **Show comments**, the thread status filter and visible
+color layers by default. Floating cards and unposted drafts stay out of the image.
+
+- To omit comment overlays, pass `comments: false` alone (`--json comments=false`).
+- To include comments while the switch is off, pass `comments: true`. The status
+  and color filters still apply.
+- To inspect a specific record, use its ID from `list-comments` as `thread`.
+  Add `crop: "context"` to focus on its anchor and marks. For a whole color
+  layer use `layer` instead. These explicit selectors override the view filters.
+  See [comment export options](comments.md#sketches-and-agent-inspection).
 
 ### Connect to an existing desktop window
 
