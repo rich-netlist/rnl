@@ -514,6 +514,7 @@ fn main() {
             pool::path_packages,
             public_packages::public_packages,
             export::export_svg,
+            export::comment_summary,
             export::save_image,
             project::read_bytes,
             project::encode_like,

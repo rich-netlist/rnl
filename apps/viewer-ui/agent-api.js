@@ -775,11 +775,14 @@ async function controlAnswer(request) {
   return run(request?.command, request?.args ?? {});
 }
 
-// The core rebuilds the entire entry. Its indices need not match a one-file
-// reading. Join only unambiguous projections and keep the displayed metadata.
-async function listComments({ offset = 0, limit = 50, id, layer, source }) {
+// The core rebuilds the entire entry or active file scope. Join only unambiguous
+// projections by stable identity and keep the displayed metadata.
+async function listComments({ offset = 0, limit = 50, id, layer, source, withMarks = false, withContext = false }) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 200) {
     return failure("invalid-args", "Use a nonnegative offset and a limit of 1 to 200.");
+  }
+  if (typeof withMarks !== "boolean" || typeof withContext !== "boolean") {
+    return failure("invalid-args", "withMarks and withContext must be booleans.");
   }
   const shown = doc;
   const level = shown?.levels[current];
@@ -790,24 +793,70 @@ async function listComments({ offset = 0, limit = 50, id, layer, source }) {
   const page = all.slice(offset, offset + limit);
   const rows = new Map();
   const key = (c) => JSON.stringify([c.file, c.line, c.id, c.origin, c.bounds ?? null]);
+  let matchedGroup = null;
   if (page.length && shell.commentSummary) {
-    const groups = await shell.commentSummary(shown, { level: level.title }, previewShown());
-    for (const group of groups) for (const row of group.comments) {
-      const k = key(row);
-      rows.set(k, rows.has(k) ? null : row);
+    const groups = await shell.commentSummary(
+      shown,
+      {
+        level: level.title,
+        host: level.host,
+        ...(withMarks ? { with_marks: true } : {}),
+        ...(withContext ? { with_context: true } : {}),
+      },
+      previewShown(),
+    );
+    if (Array.isArray(groups)) {
+      matchedGroup = groups.find((g) => g.level === level.title && g.host === level.host)
+        ?? (groups.length === 1 ? groups[0] : null);
+      const sourceGroups = matchedGroup ? [matchedGroup] : groups;
+      for (const group of sourceGroups) for (const row of group.comments ?? []) {
+        const k = key(row);
+        rows.set(k, rows.has(k) ? null : row);
+      }
     }
   }
   if (shown !== doc || level !== doc.levels[current]) return failure("busy", "The circuit changed.");
+  const revision = withContext && matchedGroup?.revision !== undefined ? matchedGroup.revision : undefined;
+  const base = {
+    level: level.title,
+    host: level.host,
+    total: all.length,
+    offset,
+    ...(revision !== undefined ? { revision } : {}),
+    comments: [],
+  };
+  const BUDGET = 95000;
+  const TRUNCATED_OVERHEAD = ',"truncated":true'.length;
+  let size = JSON.stringify(base).length;
   const comments = [];
-  let size = 0;
+  let truncated = false;
   for (const { marks, resolved, ...c } of page) {
-    const context = rows.get(key(c));
-    const item = { ...context, ...c, layer: c.layer ?? "default", status: resolved ? "resolved" : "open",
-      mark_count: marks.length, point_count: marks.reduce((n, mark) => n + mark.points.length, 0) };
-    size += JSON.stringify(item).length;
-    if (size > 95000 && comments.length) break;
+    let projected = rows.get(key(c));
+    if (projected && (!withMarks || !withContext)) {
+      const { marks: rowMarks, context: rowContext, ...rest } = projected;
+      projected = {
+        ...rest,
+        ...(withMarks && rowMarks !== undefined ? { marks: rowMarks } : {}),
+        ...(withContext && rowContext !== undefined ? { context: rowContext } : {}),
+      };
+    }
+    const item = {
+      ...projected,
+      ...c,
+      layer: c.layer ?? "default",
+      status: resolved ? "resolved" : "open",
+      mark_count: marks.length,
+      point_count: marks.reduce((n, mark) => n + mark.points.length, 0),
+    };
+    const itemSize = JSON.stringify(item).length + (comments.length ? 1 : 0);
+    const projectedSize = size + itemSize + (comments.length + 1 < page.length ? TRUNCATED_OVERHEAD : 0);
+    if (projectedSize > BUDGET && comments.length) {
+      truncated = true;
+      break;
+    }
+    size += itemSize;
     comments.push(item);
   }
-  const result = json({ level: level.title, host: level.host, total: all.length, offset, comments });
+  const result = json({ ...base, comments, ...(truncated ? { truncated: true } : {}) });
   return result ? done(result) : failure("failed", "This comment exceeds the agent response size limit.");
 }

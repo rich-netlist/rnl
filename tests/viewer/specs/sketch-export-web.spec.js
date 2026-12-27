@@ -315,13 +315,21 @@ C1 out 0 1u
   expect(added).toBe(true);
   expect(await page.evaluate(() => window.solve.previewShown())).toBe(true);
 
-  // 3. list-comments sees both the recolored green comment and the newly added blue comment with fresh bounds.
+  // 3. list-comments sees both the recolored green comment and the newly added blue comment with fresh bounds,
+  // and withMarks/withContext exposes their updated statements and solved preview context.
   const listed = await page.evaluate(() => window.rnlViewer.run("list-comments", {}));
   expect(listed.ok).toBe(true);
   const byId = Object.fromEntries(listed.result.comments.map((c) => [c.id, c]));
   expect(byId["ink-red"]).toMatchObject({ id: "ink-red", layer: "green" });
   const addedComment = listed.result.comments.find((c) => c.id !== "ink-red");
   expect(addedComment).toMatchObject({ layer: "blue", mark_count: 1, bounds: expect.any(Array) });
+  const richListed = await page.evaluate(() => window.rnlViewer.run("list-comments", { withMarks: true, withContext: true }));
+  expect(richListed.ok).toBe(true);
+  expect(richListed.result.revision?.document_sha256).toMatch(/^[0-9a-f]{64}$/);
+  const richAdded = richListed.result.comments.find((c) => c.id === addedComment.id);
+  expect(richAdded.marks).toHaveLength(1);
+  expect(richAdded.marks[0].statement).toContain("@LINE");
+  expect(richAdded.context?.objects).toBeInstanceOf(Array);
 
   // 4. Full comment export uses the updated preview snapshot (green + blue, no stale red).
   const afterSvg = (await runExport(page, "export-svg", { path: "after.svg", comments: true })).bytes.toString();
@@ -403,6 +411,20 @@ R2 b 0 2k
     file: window.viewer.doc.file ?? null,
     title: window.viewer.doc.levels[window.viewer.level].title,
   }))).toEqual({ preview: true, file: null, title: "sub" });
+
+  const subListed = await page.evaluate(() => window.rnlViewer.run("list-comments", { withMarks: true, withContext: true }));
+  expect(subListed.ok).toBe(true);
+  expect(subListed.result.level).toBe("sub");
+  expect(subListed.result.revision.sources.map((s) => s.path)).toEqual(expect.arrayContaining(["top.sp", "sub.inc"]));
+  expect(subListed.result.comments[0]).toMatchObject({
+    id: "sub-red",
+    marks: [expect.objectContaining({ kind: "LINE", statement: expect.stringContaining("@LINE") })],
+    context: {
+      objects: expect.arrayContaining([
+        expect.objectContaining({ ref: "#R1", source: expect.objectContaining({ file: "sub.inc" }) }),
+      ]),
+    },
+  });
 
   const subSvg = (await runExport(page, "export-svg", { path: "sub-preview.svg" })).bytes.toString();
   expect(subSvg).toContain('data-comment="sub-red"');

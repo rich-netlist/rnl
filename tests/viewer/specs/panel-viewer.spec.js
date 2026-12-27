@@ -204,17 +204,33 @@ async function startMockBridge({ host = "127.0.0.1", key = randomBytes(16).toStr
     else res.end(content);
   }
 
+  const UNSAFE_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6665, 6666, 6667, 6668, 6669, 6697, 10080]);
+
   async function listen(port) {
-    await new Promise((resolveListen, rejectListen) => {
-      const server = http.createServer(handle);
-      server.once("error", rejectListen);
-      server.listen(port, host, () => {
-        server.off("error", rejectListen);
+    const held = [];
+    try {
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const server = await new Promise((resolveListen, rejectListen) => {
+          const s = http.createServer(handle);
+          s.once("error", rejectListen);
+          s.listen(port, host, () => {
+            s.off("error", rejectListen);
+            resolveListen(s);
+          });
+        });
+        const assigned = server.address().port;
+        if (port === 0 && UNSAFE_PORTS.has(assigned)) {
+          held.push(server);
+          continue;
+        }
         state.server = server;
-        state.port = server.address().port;
-        resolveListen();
-      });
-    });
+        state.port = assigned;
+        return;
+      }
+      throw new Error("Could not allocate a browser-safe loopback port for mock panel bridge.");
+    } finally {
+      for (const s of held) s.close();
+    }
   }
 
   await listen(0);
@@ -390,7 +406,9 @@ test("push loads circuit & subcircuit level; exec runs commands and returns expo
       autoInclude: false,
       files: [{ path: "/work/top.sp", text: hierarchicalNetlist, encoding: "utf-8", baseHash: sha256(hierarchicalNetlist) }],
     });
-    expect(pushRes).toMatchObject({ ok: true, result: { entry: "/work/top.sp", level: "amp" } });
+    expect(pushRes).toMatchObject({ ok: true, result: { entry: "/work/top.sp", level: "amp", reloaded: true } });
+    expect(typeof pushRes.result.rev).toBe("number");
+    expect(pushRes.result.rev).toBeGreaterThanOrEqual(1);
     await expect(page.locator("#minimal-path")).toContainText("amp");
     await expect(page.locator("#minimal-comment-pen")).toBeEnabled();
 
@@ -1931,6 +1949,131 @@ test("panel sidebar toolbar provides all 8 base buttons + comment/sync controls 
     await page.setViewportSize({ width: 320, height: 380 });
     await assertAllToolbarButtonsInside();
   } finally {
+    await bridge.stop();
+  }
+});
+
+test("handlePush returns rev/reloaded, exec list-comments supports withMarks/withContext, and polling recovers from job/result timeouts and pageshow", async ({ page }) => {
+  test.setTimeout(60000);
+  const commentedNetlist = `* panel-review-bundle
+* @RNL(type="header") { @VERSION("0.4") }
+R1 a 0 1k
+R2 b 0 2k
+* @RNL {
+*   #R1 @PLACE(0, 0);
+*   #R2 @PLACE(12, 0);
+* }
+* @RNL(type="comment", id="panel-c1", anchor="#R1", layer="red", text="Check panel R1") {
+*   @LINE {(0, 1) (2, 1)};
+* }
+.end
+`;
+  const bridge = await startMockBridge();
+  let stallJobCount = 0;
+  let stalledResultDone = null;
+  const openSockets = [];
+  const origHandler = bridge.state.server.listeners("request")[0];
+  bridge.state.server.removeAllListeners("request");
+  bridge.state.server.on("request", (req, res) => {
+    const url = new URL(req.url || "/", bridge.origin);
+    if (req.method === "GET" && url.pathname === "/panel/job" && stallJobCount > 0) {
+      stallJobCount -= 1;
+      // Hold socket open past JOB_TIMEOUT_MS without writing headers to simulate a hung local bridge.
+      openSockets.push(res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/panel/result" && stalledResultDone) {
+      const done = stalledResultDone;
+      stalledResultDone = null;
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        try { done(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch { done(null); }
+        // Intentionally hold response open past RESULT_TIMEOUT_MS so POST /panel/result must time out cleanly.
+        openSockets.push(res);
+      });
+      return;
+    }
+    origHandler(req, res);
+  });
+
+  try {
+    await openPanel(page, bridge);
+
+    // 1. Sequential pushes return explicit reloaded: true and monotonically increasing rev.
+    const push1 = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: commentedNetlist, encoding: "utf-8", baseHash: sha256(commentedNetlist) }],
+    });
+    expect(push1).toMatchObject({ ok: true, result: { entry: "/work/top.sp", level: "top.sp", reloaded: true } });
+    expect(Number.isInteger(push1.result.rev)).toBe(true);
+
+    // 2. exec list-comments supports withMarks and withContext over panel.
+    const bundleRes = await bridge.enqueue({
+      op: "exec",
+      command: "list-comments",
+      args: { withMarks: true, withContext: true },
+    });
+    expect(bundleRes.ok).toBe(true);
+    expect(bundleRes.result.revision).toMatchObject({
+      document_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      comment_files: ["top.sp"],
+    });
+    expect(bundleRes.result.comments[0]).toMatchObject({
+      id: "panel-c1",
+      marks: [expect.objectContaining({ kind: "LINE", statement: expect.stringContaining("@LINE") })],
+      context: {
+        objects: expect.arrayContaining([
+          expect.objectContaining({ ref: "#R1", source: expect.objectContaining({ text: expect.stringContaining("R1 a 0 1k") }) }),
+        ]),
+      },
+    });
+
+    // 3. Blocked push during active sketch draft returns structured busy error and resumes cleanly once cleared.
+    await page.evaluate(async () => {
+      const sketch = await import("./comment-sketch.js");
+      sketch.beginStroke("pen");
+      sketch.finishStroke([{ kind: "LINE", points: [[1, 1], [3, 1]] }]);
+    });
+    const busyPush = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, encoding: "utf-8", baseHash: sha256(simpleNetlist) }],
+    });
+    expect(busyPush).toMatchObject({ ok: false, reason: "busy", error: expect.stringContaining("sketch draft") });
+    await page.evaluate(async () => {
+      (await import("./comment-sketch.js")).cancelSketch();
+    });
+
+    // 4. Stalled GET /panel/job aborts after JOB_TIMEOUT_MS (5s) without wedging polling, then accepts push2 with incremented rev.
+    stallJobCount = 1;
+    const tJobStart = Date.now();
+    const push2 = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, encoding: "utf-8", baseHash: sha256(simpleNetlist) }],
+    });
+    expect(Date.now() - tJobStart).toBeGreaterThanOrEqual(4500);
+    expect(push2).toMatchObject({ ok: true, result: { entry: "/work/top.sp", level: "top.sp", reloaded: true } });
+    expect(push2.result.rev).toBeGreaterThan(push1.result.rev);
+
+    // 5. Stalled POST /panel/result aborts after RESULT_TIMEOUT_MS (10s) without wedging polling, and pageshow triggers an immediate probe.
+    const stalledSeen = new Promise((resolve) => { stalledResultDone = resolve; });
+    await bridge.enqueue({ op: "exec", command: "state", args: {} }, { waitResult: false });
+    const stalledPayload = await stalledSeen;
+    expect(stalledPayload).toMatchObject({ ok: true });
+    const tResultStart = Date.now();
+    const afterStall = await bridge.enqueue({ op: "exec", command: "state", args: {} });
+    expect(Date.now() - tResultStart).toBeGreaterThanOrEqual(9000);
+    expect(afterStall.ok).toBe(true);
+    expect(afterStall.result.circuit).toBe("top.sp");
+
+    const beforePageshow = bridge.state.jobRequests.length;
+    await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+    await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(beforePageshow);
+  } finally {
+    for (const res of openSockets) { try { res.destroy(); } catch { /* ignore */ } }
     await bridge.stop();
   }
 });
