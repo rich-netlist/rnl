@@ -2057,7 +2057,7 @@ impl<'a> Tree<'a> {
         work: &mut Work,
     ) -> Evaluated {
         let s = self.s;
-        if s.pinned.len() < 2 || cx.stopped() {
+        if s.pinned.len() < 2 || cx.stopped() || cx.search_cut() {
             return best;
         }
         let ori = &best.placed.geometry.orient;
@@ -2878,7 +2878,7 @@ mod tests {
 
     /// A symmetric pair with facing ports. The two pins are fixed to the devices,
     /// but the distance between the devices may have room to grow.
-    fn facing_pair(net: &str, distance: &str) -> (Q, usize) {
+    fn facing_problem(net: &str, distance: &str) -> LevelProblem {
         let src = format!(
             r#"* Facing labels
 * @RNL(type="header") {{ @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-basic", version="0.4"); @USE-PACKAGE(name="rnl-std-semiconductors", version="0.4"); }}
@@ -2903,7 +2903,11 @@ M2 c {net} d d nch
         );
         let files = rnl_runtime::source::MemoryProvider::new().with("t.sp", &src);
         let doc = rnl_view::interpret("t.sp", None, &files, &rnl_runtime::Options::solver()).unwrap();
-        let p = doc.problems.iter().find(|p| p.title == "pair").unwrap();
+        doc.problems.into_iter().find(|p| p.title == "pair").unwrap()
+    }
+
+    fn facing_pair(net: &str, distance: &str) -> (Q, usize) {
+        let p = &facing_problem(net, distance);
         let cx = Cx::default();
         let (_, exact) = crate::driver::solve_exact(cx, p, &options());
         assert_eq!(exact.resolved.kept.len(), p.facts.len());
@@ -2913,6 +2917,30 @@ M2 c {net} d d nch
         assert_eq!(at[0][1], at[1][1]);
         let collisions = crate::score::texts_on_texts(cx, p, &exact.structure, &placed.geometry, at);
         (&at[1][0] - &at[0][0], collisions)
+    }
+
+    #[test]
+    fn facing_labels_leave_the_finish_budget_alone_after_search_is_cut() {
+        let cx = Cx::default();
+        let p = facing_problem("vinn", "min=10");
+        let options = options();
+        let (_, exact) = crate::driver::solve_exact(cx, &p, &options);
+        let tree = Tree::new(cx, &p, &exact.structure, &options);
+        let mut work = Work::default();
+        let first = tree.first(cx, &mut work);
+        let fallback = tree.evaluate_fallback(cx, &first, &mut work);
+        let placed = &fallback.placed;
+        assert_eq!(crate::score::texts_on_texts(cx, &p, &exact.structure, &placed.geometry, &placed.origins), 1);
+
+        let limit = crate::RunLimit::Work(1_000_000);
+        let search = crate::budget::Search::of(limit, 0., Some(0));
+        let ((_, report), searched) = cx.with_search(&crate::StoppedClock, limit, None, search, |cx| {
+            assert!(!cx.permit(crate::budget::Step::Structure, 1));
+            cx.finish();
+            assert!(cx.search_cut() && !cx.stopped());
+            tree.clear_facing_labels(cx, &first, &exact.candidate, fallback, &mut work)
+        });
+        assert_eq!(report.work, searched);
     }
 
     #[test]
