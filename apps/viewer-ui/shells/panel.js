@@ -72,8 +72,10 @@ async function loadWebShell() {
 const web = await loadWebShell();
 
 const POLL_VISIBLE_MS = 1000;
-const POLL_HIDDEN_MS = 5000;
+const POLL_HIDDEN_MS = 2000;
 const POLL_CHAIN_MS = 50;
+const JOB_TIMEOUT_MS = 5000;
+const RESULT_TIMEOUT_MS = 10000;
 const DB_NAME = "rnl-panel-store";
 const DB_VERSION = 1;
 const STORE_NAME = "snapshots";
@@ -154,6 +156,7 @@ let pollTimer = null;
 let polling = false;
 let pollWaitingSync = false;
 let reprobeWanted = false;
+let pushBlockedBusy = false;
 let started = false;
 let openingPush = false;
 let applyingSettingCommand = false;
@@ -771,24 +774,59 @@ async function openSnapshot(snapshot) {
   }
 }
 
+function startFetchTimeout(timeoutMs) {
+  if (!(timeoutMs > 0) || typeof setTimeout !== "function") {
+    return { controller: null, race: (promise) => promise, clear: () => {}, timedOut: () => false };
+  }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  let timer = null;
+  let expired = false;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true;
+      try { controller?.abort(); } catch { /* ignore */ }
+      reject(new Error("timeout"));
+    }, timeoutMs);
+  });
+  timeoutPromise.catch(() => {});
+  return {
+    controller,
+    timedOut: () => expired,
+    race(promise) {
+      Promise.resolve(promise).catch(() => {});
+      return Promise.race([promise, timeoutPromise]);
+    },
+    clear() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
+}
+
 async function postResult(payload, { allowStatus = [200] } = {}) {
   if (!cryptoKey) return { response: null, verified: false, body: null };
+  const budget = startFetchTimeout(RESULT_TIMEOUT_MS);
   try {
     const { nonce, headers } = await makePanelHeaders(cryptoKey, { "Content-Type": "application/json" });
-    const response = await fetch(resultUrl(), {
+    const response = await budget.race(fetch(resultUrl(), {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
       cache: "no-store",
-    });
-    const verified = await verifyPanelResponse(response, cryptoKey, nonce, { allowStatus });
+      ...(budget.controller ? { signal: budget.controller.signal } : {}),
+    }));
+    const verified = await budget.race(verifyPanelResponse(response, cryptoKey, nonce, { allowStatus }));
     let body = null;
     if (verified && response.status !== 204) {
-      try { body = await response.json(); } catch { body = null; }
+      try { body = await budget.race(response.json()); } catch { body = null; }
     }
     return { response, verified, body };
   } catch {
     return { response: null, verified: false, body: null };
+  } finally {
+    budget.clear();
   }
 }
 
@@ -822,13 +860,16 @@ async function applyPushLanguage(job) {
 
 async function handlePush(job) {
   if (modal()) {
+    pushBlockedBusy = true;
     await postResult({ id: job.id, ok: false, reason: "busy", error: "A dialog is open in the panel." });
     return;
   }
   if (hasSketchDrafts()) {
+    pushBlockedBusy = true;
     await postResult({ id: job.id, ok: false, reason: "busy", error: "A sketch draft is currently being edited in the panel." });
     return;
   }
+  pushBlockedBusy = false;
   const merged = mergePushSnapshot(state, job);
   if (!merged.ok) {
     if (merged.reason === "pending-comments") {
@@ -889,8 +930,18 @@ async function handlePush(job) {
     });
     return;
   }
-  await postResult({ id: job.id, ok: true, result: { entry: next.entry, level: next.level,
-    ...(next.manifest ? { partial: next.manifest.partial, files: next.files.size } : {}) } });
+  await postResult({
+    id: job.id,
+    ok: true,
+    result: {
+      entry: next.entry,
+      level: next.level,
+      rev: saved.ok ? saved.rev : next.rev,
+      reloaded: true,
+      ...(saved.ok ? {} : { persisted: false }),
+      ...(next.manifest ? { partial: next.manifest.partial, files: next.files.size } : {}),
+    },
+  });
 }
 
 async function handlePull(job) {
@@ -1043,11 +1094,21 @@ async function runJob(job) {
   }
 }
 
+function clearPollTimer() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
 function schedulePoll(delay) {
-  clearTimeout(pollTimer);
+  clearPollTimer();
   if (!started || !cryptoKey || storageError?.reason === "stale" || remoteSyncNeeded || remoteSyncRunning) return;
   const wait = typeof delay === "number" ? delay : (document.visibilityState === "visible" ? POLL_VISIBLE_MS : POLL_HIDDEN_MS);
-  pollTimer = setTimeout(() => { void pollOnce(); }, wait);
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    void pollOnce();
+  }, wait);
 }
 
 async function pollOnce() {
@@ -1071,7 +1132,7 @@ async function pollOnce() {
     }
     if (!started || !cryptoKey || polling || storageError?.reason === "stale") {
       if (storageError?.reason === "stale") {
-        clearTimeout(pollTimer);
+        clearPollTimer();
         setStatus("conflict");
       }
       return;
@@ -1080,40 +1141,77 @@ async function pollOnce() {
   // Pause claiming jobs while this tab has an unresolved multi-tab divergence conflict or a
   // deferred/running remote sync so it cannot steal the single queued job with stale state.
   if (storageError?.reason === "stale") {
-    clearTimeout(pollTimer);
+    clearPollTimer();
     setStatus("conflict");
     return;
   }
   if (remoteSyncNeeded || remoteSyncRunning) {
-    clearTimeout(pollTimer);
+    clearPollTimer();
     reprobeWanted = false;
     return;
   }
   polling = true;
   reprobeWanted = false;
-  clearTimeout(pollTimer);
+  clearPollTimer();
   let ranJob = false;
   try {
-    const { nonce, headers } = await makePanelHeaders(cryptoKey);
-    if (!started || !cryptoKey || remoteSyncNeeded || remoteSyncRunning || storageError?.reason === "stale") return;
-    const response = await fetch(jobUrl(), { method: "GET", headers, cache: "no-store" });
-    // Verify HMAC-SHA256(KEY, nonce) before reading the body, running any job, or posting results.
-    const verified = await verifyPanelResponse(response, cryptoKey, nonce, { allowStatus: [200, 204] });
-    if (!verified) {
-      setStatus("offline");
-      return;
-    }
-    setStatus("connected");
-    if (response.status === 200) {
-      let job = null;
-      try { job = await response.json(); } catch { job = null; }
-      if (job) {
-        ranJob = true;
-        await runJob(job);
+    let job = null;
+    const budget = startFetchTimeout(JOB_TIMEOUT_MS);
+    try {
+      const { nonce, headers } = await makePanelHeaders(cryptoKey);
+      if (!started || !cryptoKey || remoteSyncNeeded || remoteSyncRunning || storageError?.reason === "stale") return;
+      const response = await budget.race(fetch(jobUrl(), {
+        method: "GET",
+        headers,
+        cache: "no-store",
+        ...(budget.controller ? { signal: budget.controller.signal } : {}),
+      }));
+      // Verify HMAC-SHA256(KEY, nonce) before reading the body, running any job, or posting results.
+      const verified = await budget.race(verifyPanelResponse(response, cryptoKey, nonce, { allowStatus: [200, 204] }));
+      if (!verified) {
+        setStatus("offline");
+        return;
       }
+      setStatus("connected");
+      if (response.status === 200) {
+        try { job = await budget.race(response.json()); } catch (err) {
+          if (budget.timedOut()) throw err;
+          job = null;
+        }
+      }
+    } finally {
+      budget.clear();
+    }
+    if (job) {
+      ranJob = true;
+      const hasJobId = job && typeof job === "object" && (typeof job.id === "string" || typeof job.id === "number");
+      if (storageError?.reason === "stale") {
+        if (hasJobId) {
+          await postResult({
+            id: job.id,
+            ok: false,
+            reason: "stale",
+            error: storageError.error || "Another tab updated this panel session.",
+          });
+        }
+        setStatus("conflict");
+        return;
+      }
+      if (remoteSyncNeeded || remoteSyncRunning) {
+        if (hasJobId) {
+          await postResult({
+            id: job.id,
+            ok: false,
+            reason: "busy",
+            error: "Panel session is syncing updates from another tab.",
+          });
+        }
+        return;
+      }
+      await runJob(job);
     }
   } catch {
-    // Connection refused / offline is the normal idle state; never surface error popups or banners.
+    // Connection refused / offline / timeout is the normal idle state; never surface error popups or banners.
     setStatus("offline");
   } finally {
     polling = false;
@@ -1182,7 +1280,7 @@ function flushRemoteSync() {
         const sameEntry = Boolean(state && latest.entryVpath === state.entryVpath && latest.activeEntry === state.activeEntry);
         if (sameEntry && !filesChanged) applyRemoteMetadata(state, latest);
         storageError = { reason: "stale", error: "Another tab updated this panel session." };
-        clearTimeout(pollTimer);
+        clearPollTimer();
         syncBeforeUnload();
         renderSyncUi();
         break;
@@ -1204,7 +1302,7 @@ function flushRemoteSync() {
           if (prevState && !doc && openHandler) await openSnapshot(prevState);
           else await syncWorkspacePool(true);
           storageError = { reason: "stale", error: "Could not load the updated snapshot from another tab." };
-          clearTimeout(pollTimer);
+          clearPollTimer();
           syncBeforeUnload();
           renderSyncUi();
           break;
@@ -1232,17 +1330,27 @@ function flushRemoteSync() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") void probeNow();
-  else schedulePoll();
+  else if (!polling && !pollWaitingSync && pollTimer === null) schedulePoll();
 });
 window.addEventListener("focus", () => { void probeNow(); });
+window.addEventListener("pageshow", () => { void probeNow(); });
+window.addEventListener("online", () => { void probeNow(); });
 window.addEventListener("sketch-changed", () => {
   if (remoteSyncNeeded && !remoteSyncRunning && !isBusyForRemoteSync()) void flushRemoteSync();
+  else if (pushBlockedBusy && !hasSketchDrafts() && !modal()) {
+    pushBlockedBusy = false;
+    void probeNow();
+  }
 });
 window.addEventListener("dialog-shown", () => {
   const openDialog = [...document.querySelectorAll("dialog.dialog[open]")].at(-1);
   openDialog?.addEventListener("close", () => {
     setTimeout(() => {
       if (remoteSyncNeeded && !remoteSyncRunning && !isBusyForRemoteSync()) void flushRemoteSync();
+      else if (pushBlockedBusy && !modal() && !hasSketchDrafts()) {
+        pushBlockedBusy = false;
+        void probeNow();
+      }
     }, 0);
   }, { once: true });
 });

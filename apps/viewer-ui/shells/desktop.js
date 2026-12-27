@@ -6,8 +6,10 @@ import { m, tr } from "../i18n.js";
 // of the reading shown. What is kept, and when it holds, is the page's.
 
 import { hasSketchDrafts } from "../comment-sketch.js";
-import { physicalKeyOfBuffer } from "../edits.js";
+import { changes, physicalKeyOfBuffer } from "../edits.js";
 import { normalizePhysicalPath } from "../library-mounts.js";
+import { currentSource } from "../open.js";
+import { isPreview as isPreviewDoc, previewExport } from "../solve.js";
 import { flushSettings, load } from "../util.js";
 import { decide, inform, modal, offer } from "../dialog.js";
 import { chooseEntry, listedText, sayListedInPart } from "../incoming.js";
@@ -19,6 +21,7 @@ import { isIsolatedSource, isRemoteSource } from "../network.js";
 import { unitOf } from "../units.js";
 import { includeStd } from "../standard-package.js";
 import { outdatedLayouts } from "../state.js";
+import { entrySource } from "../visit-source.js";
 import { agentChoice } from "./agent-choice.js";
 
 let pool = [];
@@ -435,6 +438,22 @@ export default {
     };
     const hashes = new Map();
     let drawn = null;
+    // the texts of the other files, which the reading of one leaves out, for the netlist pane: those the reading of
+    // this open left out are those it was read from, which the app kept for it (reading.rs `KeptTexts`)
+    const textsLoaded = new WeakSet();
+    const loadTexts = async (target) => {
+      if (textsLoaded.has(target)) return;
+      const missing = target.files.filter((f) => !f.text);
+      if (!missing.length) {
+        textsLoaded.add(target);
+        return;
+      }
+      const got = await invoke("file_texts", { source: args, paths: missing.map((f) => f.path), requestId });
+      if (Array.isArray(got)) {
+        missing.forEach((f, k) => { f.text = got[k] ?? ""; });
+        textsLoaded.add(target);
+      }
+    };
     progress?.("reading");
     return {
       core,
@@ -480,18 +499,11 @@ export default {
         try { return await invoke("read_rest", { source: args, file, bind, constraints }); }
         catch (e) { if (String(e) === "not kept") return null; throw e; }
       },
-      // the texts of the other files, which the reading of one leaves out, for the netlist pane: those the reading of
-      // this open left out are those it was read from, which the app kept for it (reading.rs `KeptTexts`)
-      async texts(doc) {
-        const missing = doc.files.filter((f) => !f.text);
-        if (!missing.length) return;
-        const got = await invoke("file_texts", { source: args, paths: missing.map((f) => f.path), requestId });
-        missing.forEach((f, k) => { f.text = got[k] ?? ""; });
-      },
+      texts: loadTexts,
       symbols: (file) => invoke("file_symbols", { source: args, file }),
       finish(doc) {
         unlisten?.();
-        if (doc) readOf.set(doc, { args, file: doc.file, bind, constraints, drawn });
+        if (doc) readOf.set(doc, { args, file: doc.file, bind, constraints, drawn, texts: loadTexts });
       },
     };
   },
@@ -540,8 +552,16 @@ export default {
   solve: async (source, settings, edits) => {
     await flushSettings();
     await poolReady;
-    const { ignoreCircuit: _, ...solveArgs } = readingArgs(source, edits);
-    return invoke("solve_preview", { ...solveArgs, settings });
+    const args = readingArgs(entrySource(source), edits);
+    const { ignoreCircuit: _, ...solveArgs } = args;
+    const answer = await invoke("solve_preview", { ...solveArgs, settings });
+    if (answer?.document) {
+      readOf.set(answer.document, {
+        args,
+        file: typeof answer.document.file === "string" ? answer.document.file : null,
+      });
+    }
+    return answer;
   },
   // the solver's table of settings, which Solve > Settings draws its dialog from, and what it says of settings given
   // as named parameters (`rnl solve --check --json`)
@@ -656,6 +676,53 @@ export default {
   },
   watchCommentFolder: (path) => invoke("watch_comment_folder", { folder: path?.slice(0, path.lastIndexOf("/") + 1) || null }),
   fileChanges: (since) => invoke("file_changes", { since }),
+  async commentSummary(shown, filter = {}, preview = false) {
+    await flushSettings();
+    await poolReady;
+    const read = shown && readOf.get(shown);
+    const source = currentSource();
+    const isPreview = preview === true;
+    const previewInfo = isPreview && isPreviewDoc(shown) ? previewExport() : null;
+    const baseArgs = read?.args ?? (source ? readingArgs(entrySource(source), changes(true)) : null);
+    if (!baseArgs) {
+      throw new Error("This document was not loaded in this window. Reopen the file and try again.");
+    }
+    if (read?.texts && Array.isArray(shown?.files)
+        && shown.files.some((f) => typeof f?.path === "string" && !f.path.startsWith("<") && f.text === "")) {
+      await read.texts(shown);
+    }
+    // Pin the displayed file texts in edits so external disk changes cannot mix with the shown comments.
+    // Explicit unsaved edits keep priority; in preview mode edits sit beneath solves.written() and previewFiles.
+    let pinned = null;
+    if (Array.isArray(shown?.files)) {
+      for (const f of shown.files) {
+        if (typeof f?.path !== "string" || f.path.startsWith("<") || typeof f.text !== "string") continue;
+        if (isPreview && typeof shown?.file === "string" && f.path !== shown.file && f.text === "") continue;
+        (pinned ??= {})[f.path] = f.text;
+      }
+    }
+    const edits = pinned ? { ...pinned, ...(baseArgs.edits ?? {}) } : baseArgs.edits;
+    const { with_marks, with_context, ...restFilter } = filter && typeof filter === "object" ? filter : {};
+    const options = with_marks !== undefined || with_context !== undefined
+      ? {
+          ...(with_marks !== undefined ? { with_marks } : {}),
+          ...(with_context !== undefined ? { with_context } : {}),
+        }
+      : null;
+    const file = isPreview
+      ? (previewInfo ? previewInfo.file : (typeof shown?.file === "string" ? shown.file : (read?.file ?? null)))
+      : (read?.file ?? (typeof shown?.file === "string" ? shown.file : (source?.view ?? null)));
+    const previewFiles = isPreview && previewInfo?.written ? previewInfo.written : null;
+    return invoke("comment_summary", {
+      ...baseArgs,
+      edits,
+      filter: restFilter,
+      ...(options ? { options } : {}),
+      preview: isPreview,
+      ...(previewFiles ? { previewFiles } : {}),
+      file,
+    });
+  },
   // File > Export Image: the core draws the level again, with the overlays, from what the document shown was built from
   // (a solve's preview: from the files the solve wrote)
   exportSvg: async ({ level, title, overlays, comments, source, edits, preview, previewFile, previewFiles }) => {

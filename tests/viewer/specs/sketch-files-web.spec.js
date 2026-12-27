@@ -500,3 +500,184 @@ test("publishing a floating comment opens its new sidecar thread", async ({ page
   const id = await page.evaluate(() => window.viewer.doc.levels[0].comments[0].id);
   await expect(page.locator("#comment-float")).toHaveAttribute("data-thread", id);
 });
+
+test("list-comments keeps default output unchanged, supports withMarks/withContext, validates args, and paginates with size budget", async ({ page }) => {
+  const placed = `* bundle-stage
+* @RNL(type="header") { @VERSION("0.4") }
+R1 a 0 1k
+R2 b 0 2k
+* @RNL {
+*   #R1 @PLACE(0, 0);
+*   #R2 @PLACE(12, 0);
+* }
+* @RNL(type="comment", id="ink", anchor="#R1", layer="red", by="reviewer", text="Check R1") {
+*   @LINE(cap="round") {(0, 0) (1, 0) (2, 1)};
+* }
+* @RNL(type="comment", id="answer", reply="ink", text="Following up") {}
+.end
+`;
+  await open(page, placed);
+
+  // 1. Invalid non-boolean withMarks / withContext fail with invalid-args.
+  expect(await list(page, { withMarks: "true" })).toMatchObject({ ok: false, reason: "invalid-args" });
+  expect(await list(page, { withContext: 1 })).toMatchObject({ ok: false, reason: "invalid-args" });
+
+  // 2. Default (and explicit false) omits marks, context, revision, and truncated.
+  const def = await list(page, {});
+  const explicitFalse = await list(page, { withMarks: false, withContext: false });
+  expect(def).toEqual(explicitFalse);
+  expect(def.ok).toBe(true);
+  expect(def.result).not.toHaveProperty("revision");
+  expect(def.result).not.toHaveProperty("truncated");
+  expect(def.result.comments).toHaveLength(2);
+  expect(def.result.comments[0]).not.toHaveProperty("marks");
+  expect(def.result.comments[0]).not.toHaveProperty("context");
+
+  // 3. withMarks: true attaches core marks with scene_points and statement, without context/revision.
+  const marksOnly = await list(page, { id: "ink", withMarks: true });
+  expect(marksOnly.ok).toBe(true);
+  expect(marksOnly.result).not.toHaveProperty("revision");
+  expect(marksOnly.result.comments[0]).not.toHaveProperty("context");
+  expect(marksOnly.result.comments[0].marks).toHaveLength(1);
+  expect(marksOnly.result.comments[0].marks[0]).toMatchObject({
+    kind: "LINE",
+    points: [[0, 0], [1, 0], [2, 1]],
+    scene_points: expect.any(Array),
+    params: { cap: "round" },
+    statement: expect.stringContaining("@LINE"),
+  });
+
+  // 4. withContext: true attaches per-comment context and top-level revision, without marks.
+  const contextOnly = await list(page, { id: "ink", withContext: true });
+  expect(contextOnly.ok).toBe(true);
+  expect(contextOnly.result.comments[0]).not.toHaveProperty("marks");
+  expect(contextOnly.result.revision).toMatchObject({
+    document_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    sources: [expect.objectContaining({ file_index: 0, path: "stage.sp", sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })],
+    comment_files: ["stage.sp"],
+  });
+  expect(contextOnly.result.comments[0].context.objects).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      ref: "#R1",
+      kind: "instance",
+      bounds: expect.any(Array),
+      at: expect.any(Array),
+      source: expect.objectContaining({ file: "stage.sp", text: expect.stringContaining("R1 a 0 1k") }),
+    }),
+  ]));
+
+  // 5. Both flags return marks, context, and revision together; empty page omits revision.
+  const both = await list(page, { withMarks: true, withContext: true });
+  expect(both.ok).toBe(true);
+  expect(both.result.revision.document_sha256).toBe(contextOnly.result.revision.document_sha256);
+  expect(both.result.comments[0].marks).toHaveLength(1);
+  expect(both.result.comments[0].context.objects.length).toBeGreaterThan(0);
+  const emptyPage = await list(page, { id: "does-not-exist", withContext: true });
+  expect(emptyPage.ok).toBe(true);
+  expect(emptyPage.result.comments).toEqual([]);
+  expect(emptyPage.result).not.toHaveProperty("revision");
+
+  // 6. Budget guard accounts for base + revision and sets truncated: true so caller can page seamlessly,
+  // while a single oversized comment still fails cleanly.
+  const paged = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const orig = shell.commentSummary;
+    try {
+      const bigSources = Array.from({ length: 120 }, (_, i) => ({
+        file_index: i,
+        path: `lib/subblock_${String(i).padStart(3, "0")}/circuit_definition_${i}.sp`,
+        name: `circuit_definition_${i}.sp`,
+        sha256: "a".repeat(64),
+      }));
+      const pad = "x".repeat(40000);
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        for (const g of groups) {
+          if (filter.with_context && g.revision) g.revision = { ...g.revision, sources: bigSources };
+          for (const row of g.comments) {
+            if (filter.with_context) row.context = { objects: [{ ref: "#R1", kind: "instance", note: pad }] };
+          }
+        }
+        return groups;
+      };
+      const first = await window.rnlViewer.run("list-comments", { withContext: true });
+      const second = first.ok && first.result.truncated
+        ? await window.rnlViewer.run("list-comments", { withContext: true, offset: first.result.offset + first.result.comments.length })
+        : null;
+
+      // Single item exceeding the 100k agent response limit still returns the clear size error.
+      const huge = "y".repeat(105000);
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        for (const g of groups) for (const row of g.comments) {
+          row.context = { objects: [{ ref: "#R1", kind: "instance", note: huge }] };
+        }
+        return groups;
+      };
+      const oversized = await window.rnlViewer.run("list-comments", { id: "ink", withContext: true });
+
+      // Default mode (!withMarks && !withContext) large response paginates without adding `truncated`.
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        for (const g of groups) for (const row of g.comments) {
+          row.nearby = [{ ref: "#R1", kind: "instance", evidence: "x".repeat(55000) }];
+        }
+        return groups;
+      };
+      const defaultLarge = await window.rnlViewer.run("list-comments", {});
+
+      // Strict (level, host) match: single group from another level/host is never used as fallback.
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        return [{ ...groups[0], host: groups[0].host + 99 }];
+      };
+      const wrongHostDefault = await window.rnlViewer.run("list-comments", { id: "ink" });
+      const wrongHostExtended = await window.rnlViewer.run("list-comments", { id: "ink", withMarks: true });
+
+      // Drift guard: mismatched text or mark_count under withMarks/withContext returns busy instead of mixing snapshots.
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        groups[0].comments = groups[0].comments.map((row) => row.id === "ink" ? { ...row, text: "Externally changed on disk" } : row);
+        return groups;
+      };
+      const driftedText = await window.rnlViewer.run("list-comments", { id: "ink", withContext: true });
+
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        groups[0].comments = groups[0].comments.map((row) => row.id === "ink" ? { ...row, mark_count: 99 } : row);
+        return groups;
+      };
+      const driftedMarks = await window.rnlViewer.run("list-comments", { id: "ink", withMarks: true });
+
+      // Missing row in summary under withMarks/withContext returns busy instead of silently omitting marks/context.
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        groups[0].comments = groups[0].comments.filter((row) => row.id !== "ink");
+        return groups;
+      };
+      const missingRow = await window.rnlViewer.run("list-comments", { id: "ink", withMarks: true });
+
+      return { first, second, oversized, defaultLarge, wrongHostDefault, wrongHostExtended, driftedText, driftedMarks, missingRow };
+    } finally {
+      shell.commentSummary = orig;
+    }
+  });
+  expect(paged.first.ok).toBe(true);
+  expect(paged.first.result.truncated).toBe(true);
+  expect(paged.first.result.comments).toHaveLength(1);
+  expect(paged.first.result.comments[0].id).toBe("ink");
+  expect(paged.second.ok).toBe(true);
+  expect(paged.second.result).not.toHaveProperty("truncated");
+  expect(paged.second.result.comments).toHaveLength(1);
+  expect(paged.second.result.comments[0].id).toBe("answer");
+  expect(paged.oversized).toMatchObject({ ok: false, reason: "failed", message: expect.stringContaining("size limit") });
+  expect(paged.defaultLarge.ok).toBe(true);
+  expect(paged.defaultLarge.result.comments).toHaveLength(1);
+  expect(paged.defaultLarge.result).not.toHaveProperty("truncated");
+  expect(paged.wrongHostDefault.ok).toBe(true);
+  expect(paged.wrongHostDefault.result.comments[0]).not.toHaveProperty("explicit_anchor");
+  expect(paged.wrongHostExtended).toMatchObject({ ok: false, reason: "busy", message: "The circuit changed." });
+  expect(paged.driftedText).toMatchObject({ ok: false, reason: "busy", message: "The circuit changed." });
+  expect(paged.driftedMarks).toMatchObject({ ok: false, reason: "busy", message: "The circuit changed." });
+  expect(paged.missingRow).toMatchObject({ ok: false, reason: "busy", message: "The circuit changed." });
+});

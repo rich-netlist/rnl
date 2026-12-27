@@ -22,7 +22,7 @@ async function calls(page, viewer, answers, body) {
     };
     const desktop = (await import("../shells/desktop.js")).default;
     await new Function("desktop", `return (${body})(desktop)`)(desktop);
-    return recorded.filter((c) => ["write_project_archive", "write_project_file", "save_image", "pick_project_save", "export_svg"].includes(c.command));
+    return recorded.filter((c) => ["write_project_archive", "write_project_file", "save_image", "pick_project_save", "export_svg", "comment_summary", "file_texts"].includes(c.command));
   }, { answers, body: body.toString() });
 }
 
@@ -50,6 +50,174 @@ test("Export Image tells export_svg whether the document shown is a solve's prev
     ["export_svg", false, "C:/w/amp.sp", "sub.inc", null, null],
     ["export_svg", false, "C:/w/amp.sp", "sub.inc", null, comments],
   ]);
+});
+
+test("Desktop commentSummary splits SummaryOptions from Filter, preserves subcircuit and preview scopes, and isolates remote sources", async ({ page, viewer }) => {
+  const recorded = await calls(page, viewer, {
+    reading_core: { version: "0.7.0", format: 3 },
+    solve_preview: { document: { file: null, levels: [{ title: "top.sp", host: 0 }] }, report: {} },
+    comment_summary: [],
+  }, async (desktop) => {
+    // 1. Reader-backed non-entry included file: preserves read.file ("sub.inc") and splits with_marks/with_context out of filter.
+    const localSrc = { path: "C:/w/top.sp" };
+    const reader = await desktop.reader(localSrc, { "sub.inc": "* edited\n" });
+    const subDoc = { file: "sub.inc", files: [{ path: "top.sp" }, { path: "sub.inc" }], levels: [{ title: "sub", host: 1 }] };
+    reader.finish(subDoc);
+    await desktop.commentSummary(subDoc, { level: "sub", host: 1 }, false);
+    await desktop.commentSummary(subDoc, { level: "sub", host: 1, with_marks: true, with_context: true }, false);
+
+    // 2. Whole-document Solve All preview: preserves file=null from solve_preview document and preview=true.
+    const solved = await desktop.solve(localSrc, { config: "", level: null }, { "top.sp": "* edit\n" });
+    await desktop.commentSummary(solved.document, { level: "sub", host: 1, with_context: true }, true);
+
+    // 3. Remote isolated source: keeps remote=true, empty pool, and null unit.
+    const remoteSrc = { path: "/remote/top.sp", remote: true, isolated: true, trust: "remote", buildContext: { files: { "/remote/top.sp": "* r\n.end\n" } } };
+    const remoteReader = await desktop.reader(remoteSrc, null);
+    const remoteDoc = { file: "top.sp", files: [{ path: "top.sp" }], levels: [{ title: "top.sp", host: 0 }] };
+    remoteReader.finish(remoteDoc);
+    await desktop.commentSummary(remoteDoc, { level: "top.sp", host: 0, with_marks: true }, false);
+  });
+  expect(recorded.map((c) => ({
+    command: c.command,
+    path: c.args.path,
+    file: c.args.file,
+    preview: c.args.preview,
+    edits: c.args.edits,
+    filter: c.args.filter,
+    options: c.args.options ?? null,
+    remote: c.args.remote ?? false,
+    pool: c.args.pool,
+    unit: c.args.unit,
+  }))).toEqual([
+    {
+      command: "comment_summary",
+      path: "C:/w/top.sp",
+      file: "sub.inc",
+      preview: false,
+      edits: { "sub.inc": "* edited\n" },
+      filter: { level: "sub", host: 1 },
+      options: null,
+      remote: false,
+      pool: [],
+      unit: null,
+    },
+    {
+      command: "comment_summary",
+      path: "C:/w/top.sp",
+      file: "sub.inc",
+      preview: false,
+      edits: { "sub.inc": "* edited\n" },
+      filter: { level: "sub", host: 1 },
+      options: { with_marks: true, with_context: true },
+      remote: false,
+      pool: [],
+      unit: null,
+    },
+    {
+      command: "comment_summary",
+      path: "C:/w/top.sp",
+      file: null,
+      preview: true,
+      edits: { "top.sp": "* edit\n" },
+      filter: { level: "sub", host: 1 },
+      options: { with_context: true },
+      remote: false,
+      pool: [],
+      unit: null,
+    },
+    {
+      command: "comment_summary",
+      path: "/remote/top.sp",
+      file: "top.sp",
+      preview: false,
+      edits: null,
+      filter: { level: "top.sp", host: 0 },
+      options: { with_marks: true },
+      remote: true,
+      pool: [],
+      unit: null,
+    },
+  ]);
+});
+
+test("Desktop commentSummary hydrates unloaded shown.files via file_texts and pins displayed texts without overriding explicit edits or solve outputs", async ({ page, viewer }) => {
+  const recorded = await calls(page, viewer, {
+    reading_core: { version: "0.7.0", format: 3 },
+    file_texts: ["* top from KeptTexts\n.include sub.inc\n.end\n", ""],
+    solve_preview: {
+      document: {
+        file: "sub.inc",
+        files: [
+          { path: "top.sp", text: "" },
+          { path: "sub.inc", text: "* solved sub\n" },
+        ],
+        levels: [{ title: "sub", host: 1 }],
+      },
+      report: {},
+    },
+    comment_summary: [],
+  }, async (desktop) => {
+    // 1. Non-preview: hydrates empty top.sp and genuinely empty.inc via file_texts once, pins both, and keeps explicit unsaved edit for sub.inc higher priority.
+    const localSrc = { path: "C:/w/top.sp" };
+    const reader = await desktop.reader(localSrc, { "sub.inc": "* unsaved sub edit\n" });
+    const subDoc = {
+      file: "sub.inc",
+      files: [
+        { path: "top.sp", text: "" },
+        { path: "empty.inc", text: "" },
+        { path: "sub.inc", text: "* older sub text\n" },
+        { path: "<bundled>/0.4/rnl-std-all.rnl", text: "* std\n" },
+      ],
+      levels: [{ title: "sub", host: 1 }],
+    };
+    reader.finish(subDoc);
+    await desktop.commentSummary(subDoc, { level: "sub", host: 1, with_context: true }, false);
+    // A second call must not invoke file_texts again even though empty.inc is still "".
+    await desktop.commentSummary(subDoc, { level: "sub", host: 1, with_marks: true }, false);
+
+    // 2. Preview: does not pin an unhydrated empty non-active file ("top.sp") as "" and keeps explicit pre-solve edits beneath solves.written().
+    const solved = await desktop.solve(localSrc, { config: "", level: "sub" }, { "top.sp": "* pre-solve top\n" });
+    await desktop.commentSummary(solved.document, { level: "sub", host: 1, with_marks: true }, true);
+  });
+
+  expect(recorded.map((c) => c.command)).toEqual(["file_texts", "comment_summary", "comment_summary", "comment_summary"]);
+  expect(recorded[0].args.paths).toEqual(["top.sp", "empty.inc"]);
+  expect(recorded[1].args).toMatchObject({
+    path: "C:/w/top.sp",
+    file: "sub.inc",
+    preview: false,
+    edits: {
+      "top.sp": "* top from KeptTexts\n.include sub.inc\n.end\n",
+      "empty.inc": "",
+      "sub.inc": "* unsaved sub edit\n",
+    },
+    filter: { level: "sub", host: 1 },
+    options: { with_context: true },
+  });
+  expect(recorded[1].args.edits).not.toHaveProperty("<bundled>/0.4/rnl-std-all.rnl");
+  expect(recorded[2].args).toMatchObject({
+    path: "C:/w/top.sp",
+    file: "sub.inc",
+    preview: false,
+    edits: {
+      "top.sp": "* top from KeptTexts\n.include sub.inc\n.end\n",
+      "empty.inc": "",
+      "sub.inc": "* unsaved sub edit\n",
+    },
+    filter: { level: "sub", host: 1 },
+    options: { with_marks: true },
+  });
+  expect(recorded[3].args).toMatchObject({
+    path: "C:/w/top.sp",
+    file: "sub.inc",
+    preview: true,
+    edits: {
+      "top.sp": "* pre-solve top\n",
+      "sub.inc": "* solved sub\n",
+    },
+    filter: { level: "sub", host: 1 },
+    options: { with_marks: true },
+  });
 });
 
 test("Save Project writes the archive with no path of its own, where the dialog was answered, and offers it next time", async ({ page, viewer }) => {
