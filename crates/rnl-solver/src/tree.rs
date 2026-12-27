@@ -288,11 +288,12 @@ pub(crate) fn lay_out_from(
             others.push(a);
         }
     }
+    let candidate = Candidate { values: arr.values.clone(), ways: arr.ways.clone(), rows: Vec::new(), origin: "tree" };
+    let best = tree.clear_facing_labels(cx, &arr, &candidate, best, work);
     if let Some(rank) = &tree.line_rank {
         notes.push(rank.note(tree.s));
     }
     let Evaluated { placed, routing, entry } = tree.given(cx, best);
-    let candidate = Candidate { values: arr.values.clone(), ways: arr.ways.clone(), rows: Vec::new(), origin: "tree" };
     let arrangement = Some((arr.clone(), tree.groups.clone()));
     Laid { candidate, placed, routing, entry, notes, arrangement, others }
 }
@@ -2044,6 +2045,75 @@ impl<'a> Tree<'a> {
         out
     }
 
+    /// The row gaps cover the elements, but two symbols pinned directly to them can
+    /// still have overlapping labels. Try one more placement of the selected tree,
+    /// before the line search can spend the rest of the budget and fall back to it.
+    fn clear_facing_labels(
+        &self,
+        cx: Cx<'_>,
+        arr: &Arrangement,
+        candidate: &Candidate,
+        best: Evaluated,
+        work: &mut Work,
+    ) -> Evaluated {
+        let s = self.s;
+        if s.pinned.len() < 2 || cx.stopped() {
+            return best;
+        }
+        let ori = &best.placed.geometry.orient;
+        let at = &best.placed.origins;
+        let grid = grid_of(self.options);
+        let mut labels = Vec::new();
+        for (&k, &((host, pin), _)) in &s.pinned {
+            let Some(dir) = s.exit(host, pin, ori[host]) else { continue };
+            let Some(boxes) = s.symbol_texts.get(&k) else { continue };
+            for b in &boxes[usize::from(crate::orient::index(ori[k]))] {
+                labels.push((k, dir, [0, 1, 2, 3].map(|i| &at[k][i % 2] + &b[i])));
+            }
+        }
+        labels.sort_by(|a, b| a.2[0].cmp(&b.2[0]));
+        let mut gaps = Vec::new();
+        for (i, (a, (dx, dy), left)) in labels.iter().enumerate() {
+            for (b, dir, right) in labels[i + 1..].iter().take_while(|t| t.2[0] < left[2]) {
+                if !cx.permit(crate::budget::Step::Structure, 1) {
+                    return best;
+                }
+                if *dir != (-dx, -dy) || left[1] >= right[3] || right[1] >= left[3] {
+                    continue;
+                }
+                let axis = usize::from(*dx == 0);
+                let (lo, hi, l, h) = if *dx + *dy > 0 { (*a, *b, left, right) } else { (*b, *a, right, left) };
+                let (Some(p), Some(q)) = (s.model.origin_point[lo], s.model.origin_point[hi]) else { continue };
+                let distance = &at[hi][axis] - &at[lo][axis];
+                if distance > Q::zero() {
+                    let gap = up(distance + &l[axis + 2] - &h[axis], &grid);
+                    gaps.push(Tagged {
+                        kind: RelKind::Gap,
+                        rel: Relation::Linear {
+                            axis,
+                            terms: vec![(q, Q::one()), (p, -Q::one())],
+                            lo: Some(gap),
+                            hi: None,
+                        },
+                    });
+                }
+            }
+        }
+        if gaps.is_empty() {
+            return best;
+        }
+        let orient = orientation_relations(s, candidate);
+        let mut rels = self.relations(cx, arr, ori);
+        rels.extend(gaps);
+        let pull = self.ties(cx, arr, ori);
+        let next = self.place_route_score(cx, arr, &orient, &rels, &pull, &best.entry.code, work);
+        if !cx.stopped() && crate::score::order(self.active(), &[best.entry.clone(), next.entry.clone()])[0] == 1 {
+            next
+        } else {
+            best
+        }
+    }
+
     fn ties(&self, cx: Cx<'_>, arr: &Arrangement, ori: &[Orient]) -> Pull {
         let empty = || Pull { layers: vec![Vec::new(), Vec::new()] };
         if !cx.permit(crate::budget::Step::Structure, self.leaves.len()) {
@@ -2804,6 +2874,64 @@ mod tests {
         o.objectives = o.with_overrides("objectives=overlaps,crowding,misleading,wire_over_symbol").unwrap().objectives;
         o.safety_seconds = None;
         o
+    }
+
+    /// A symmetric pair with facing ports. The two pins are fixed to the devices,
+    /// but the distance between the devices may have room to grow.
+    fn facing_pair(net: &str, distance: &str) -> (Q, usize) {
+        let src = format!(
+            r#"* Facing labels
+* @RNL(type="header") {{ @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-basic", version="0.4"); @USE-PACKAGE(name="rnl-std-semiconductors", version="0.4"); }}
+.model nch nmos level=1
+.subckt pair {net}
+M1 a {net} b b nch
+M2 c {net} d d nch
+* @RNL {{
+*   {{#M1 #M2}} @SET-SYMBOL $NMOS;
+*   %pair = {{#M1 #M2}} @GROUP;
+*   %mid = (0, _);
+*   {{#M1 %mid #M2}} @DISTRIBUTE("left-to-right");
+*   #M1 @ORIENT("MY");
+*   #M2 @ORIENT("R0");
+*   {{#M1 #M2}} @ALIGN("y");
+*   #M1 #M2 @DISTANCE("left-to-right", {distance});
+*   $IO_PORT_STUB @ATTACH {{#M1:g #M2:g}};
+* }}
+.ends pair
+.end
+"#
+        );
+        let files = rnl_runtime::source::MemoryProvider::new().with("t.sp", &src);
+        let doc = rnl_view::interpret("t.sp", None, &files, &rnl_runtime::Options::solver()).unwrap();
+        let p = doc.problems.iter().find(|p| p.title == "pair").unwrap();
+        let cx = Cx::default();
+        let (_, exact) = crate::driver::solve_exact(cx, p, &options());
+        assert_eq!(exact.resolved.kept.len(), p.facts.len());
+        let placed = &exact.placed;
+        let at = &placed.origins;
+        assert_eq!(at[0][0], -&at[1][0]);
+        assert_eq!(at[0][1], at[1][1]);
+        let collisions = crate::score::texts_on_texts(cx, p, &exact.structure, &placed.geometry, at);
+        (&at[1][0] - &at[0][0], collisions)
+    }
+
+    #[test]
+    fn facing_ports_make_room_for_their_actual_labels() {
+        let (short, hits) = facing_pair("vinn", "min=10");
+        assert_eq!(hits, 0);
+        assert!(short > int(10));
+        let (long, hits) = facing_pair("wide_input_signal", "min=10");
+        assert_eq!(hits, 0);
+        assert!(long > short);
+        assert_eq!(facing_pair("vinn", "min=20"), (int(20), 0));
+    }
+
+    #[test]
+    fn facing_ports_keep_the_distance_when_the_labels_cannot_fit() {
+        assert_eq!(facing_pair("vinn", "exact=10"), (int(10), 1));
+        let (gap, hits) = facing_pair("vinn", "min=8, max=10");
+        assert!(gap >= int(8) && gap <= int(10));
+        assert_eq!(hits, 1);
     }
 
     #[test]
