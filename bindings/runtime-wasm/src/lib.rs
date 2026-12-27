@@ -700,7 +700,17 @@ fn respond_review(mut value: serde_json::Value) -> Response {
         };
         return with_comments(response, picture, true);
     }
-    let filter = match serde_json::from_value::<rnl_view::review::Filter>(value["comment_summary"].take()) {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct SummaryRequest {
+        #[serde(flatten)]
+        filter: rnl_view::review::Filter,
+        #[serde(default)]
+        with_marks: bool,
+        #[serde(default)]
+        with_context: bool,
+    }
+    let request_options = match serde_json::from_value::<Box<SummaryRequest>>(value["comment_summary"].take()) {
         Ok(v) => v,
         Err(e) => return invalid_request(e),
     };
@@ -714,8 +724,12 @@ fn respond_review(mut value: serde_json::Value) -> Response {
         Ok(d) => d,
         Err(e) => return Response::Error(e),
     };
-    match rnl_view::review::select(&doc, &filter) {
-        Ok(selected) => Response::CommentSummary(rnl_view::review::summary(&doc, &selected)),
+    let options = rnl_view::review::SummaryOptions {
+        with_marks: request_options.with_marks,
+        with_context: request_options.with_context,
+    };
+    match rnl_view::review::select(&doc, &request_options.filter) {
+        Ok(selected) => Response::CommentSummary(rnl_view::review::summary_with(&doc, &selected, options)),
         Err(e) => Response::Error(e),
     }
 }

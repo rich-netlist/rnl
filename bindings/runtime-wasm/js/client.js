@@ -46,7 +46,7 @@ export { coreVersion, fileResultFormat } from "./version.js";
  *   that holds the level: the path of that file and its new text. Rejects with the core's message, which
  *   begins with the kind of the refusal, when the level is not found, has no place for a record, or the
  *   records given do not read.
- * @property {(request: object, filter?: object) => Promise<object[]>} commentSummary Read compact comment context.
+ * @property {(request: object, options?: import("./core.js").CommentSummaryOptions) => Promise<object[]>} commentSummary Read a compact summary with optional marks and context.
  * @property {(request: object, options?: import("./core.js").CommentPicture) => Promise<object[]>} commentSvg Draw selected comment overlays.
  * @property {(request: import("./core.js").EditCommentsRequest) => Promise<import("./core.js").Commented>}
  *   editComments Make one change to the comments of a file: its path, its new text and the `id` of the
@@ -189,7 +189,7 @@ export function startCore(options = {}) {
     write: (request) => send(request, "written"),
     prepareSave: (request) => send({ ...request, prepare_save: true }, "prepared"),
     replaceRecords: (request) => send(request, "replaced"),
-    commentSummary: (request, filter = {}) => send({ ...request, comment_summary: filter }, "comment_summary"),
+    commentSummary: (request, options = {}) => send({ ...request, comment_summary: options }, "comment_summary"),
     commentSvg: ({ comments, ...request }, options = comments ?? {}) => send({ ...request, comment_svg: options }, "comment_svg"),
     editComments: (request) => send(request, "commented"),
     commentFile: (source, dialect) => send({ comment_file: { source, dialect } }, "comment_file"),

@@ -4,7 +4,7 @@ import type {
   Catalog,
   CatalogRequest,
   Commented,
-  CommentFilter,
+  CommentSummaryOptions,
   CommentPicture,
   CommentSummary,
   CommentSvg,
@@ -38,6 +38,7 @@ export type {
   CommentOp,
   Commented,
   CommentFilter,
+  CommentSummaryOptions,
   CommentPicture,
   CommentStatus,
   CommentSummary,
@@ -133,7 +134,7 @@ export interface CoreWorker {
    * `diagnosticName`, as `editComments` of core.js throws.
    */
   editComments(request: EditCommentsRequest): Promise<Commented>;
-  commentSummary(request: Request, filter?: CommentFilter): Promise<CommentSummary[]>;
+  commentSummary(request: Request, options?: CommentSummaryOptions): Promise<CommentSummary[]>;
   commentSvg(request: Request, options?: CommentPicture): Promise<CommentSvg[]>;
   /** The text of a new comment file for the netlist `source`, a path from the comment file. */
   commentFile(source: string, dialect: "spice" | "spectre"): Promise<string>;

@@ -217,7 +217,7 @@
  *   the refusal, such as `RNL8405 writeback-replace-region-encrypted: ...`: the level is not found, or
  *   not one, has no place for a record (in a region written to be encrypted), or the records given
  *   do not read (the netlist is read again with them, and no error may lie in their lines).
- * @property {(request: Request, filter?: object) => object[]} commentSummary Read spatial context without raw point arrays.
+ * @property {(request: Request, options?: import("./core.js").CommentSummaryOptions) => object[]} commentSummary Read a compact summary with optional marks and context.
  * @property {(request: Request, options?: import("./core.js").CommentPicture) => object[]} commentSvg Draw comment overlays, optionally cropped.
  * @property {(request: EditCommentsRequest | string) => Commented} editComments Make one change to the
  *   comments of a file and give its new text. Throws an Error when it refuses, with a message that
@@ -388,7 +388,7 @@ export async function loadCore(wasm) {
     write: (request) => part(request, "written"),
     prepareSave: (request) => part({ ...request, prepare_save: true }, "prepared"),
     replaceRecords: (request) => part(request, "replaced"),
-    commentSummary: (request, filter = {}) => part({ ...request, comment_summary: filter }, "comment_summary"),
+    commentSummary: (request, options = {}) => part({ ...request, comment_summary: options }, "comment_summary"),
     commentSvg: ({ comments, ...request }, options = comments ?? {}) => part({ ...request, comment_svg: options }, "comment_svg"),
     editComments: (request) => part(request, "commented"),
     commentFile: (source, dialect) => part({ comment_file: { source, dialect } }, "comment_file"),

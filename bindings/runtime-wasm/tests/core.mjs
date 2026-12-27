@@ -1000,6 +1000,44 @@ test("cold buildFile with include_std on a subcircuit unit and deep language con
   }
 });
 
+test("review bundles keep compact defaults and validate options through the core and Worker", async () => {
+  const worker = startCore();
+  const entry = "/w/review.sp";
+  const source = `* review
+R1 a b 1k
+* @RNL { #R1 @PLACE(10,20) }
+* @RNL(type="comment", id="sample", anchor="#R1") { @LINE {(0,0) (4,2)} }
+.end
+`;
+  const input = { entry, files: { [entry]: source } };
+  const all = { id: "sample", with_context: true, with_marks: true };
+  try {
+    for (const api of [core, worker]) {
+      const compact = await api.commentSummary(input);
+      const [plain] = compact;
+      assert.ok(!("revision" in plain || "marks" in plain.comments[0] || "context" in plain.comments[0]));
+      assert.deepEqual(await api.commentSummary(input, { with_context: false, with_marks: false }), compact);
+      const [level] = await api.commentSummary(input, all);
+      assert.deepEqual(level, core.commentSummary(input, all)[0]);
+      assert.match(level.revision.document_sha256, /^[a-f0-9]{64}$/);
+      assert.deepEqual(level.revision.comment_files, ["review.sp"]);
+      assert.ok(!("text" in level.revision.sources[0]));
+      const [row] = level.comments;
+      assert.deepEqual(row.marks[0].scene_points, [[10, 20], [14, 22]]);
+      assert.equal(row.marks[0].statement, "@LINE { (0, 0) (4, 2) }");
+      const instance = row.context.objects.find((o) => o.ref === "#R1");
+      assert.deepEqual(instance.at, [10, 20]);
+      assert.equal(instance.source.text, "R1 a b 1k");
+      for (const invalid of [{ with_marks: 1 }, { with_context: "false" }, { with_context: null }, { with_mark: true }]) {
+        await assert.rejects(async () => api.commentSummary(input, invalid), /not valid/);
+      }
+      await assert.rejects(async () => api.commentSvg(input, { with_marks: true }), /not valid/);
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
 test("comment exports and rejected pictures preserve deferred drawings and file spans", async () => {
   const worker = startCore();
   const entry = "/w/top.sp";
