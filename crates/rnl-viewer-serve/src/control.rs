@@ -1,6 +1,6 @@
 //! Agent control, `--agent-control`: an agent that has only a shell runs the page's commands through the program, by the
 //! commands of the page's agent API (apps/viewer-ui/agent-api.js), with a token of its own that the program prints on its
-//! standard output, and nowhere else. Off unless asked for.
+//! standard output or saves in a private session file. Off unless asked for.
 //!
 //! - The agent asks `POST /control` (`X-RNL-Control: <token>` or `Authorization: Bearer <token>`) with `{ "command", "args" }`, `{ "state": true }` or
 //!   `{ "list": true }`. The request waits in a queue for the page, and the agent for its answer, up to `WAIT`: the page's

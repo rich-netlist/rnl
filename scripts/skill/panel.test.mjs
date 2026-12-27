@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -280,4 +284,175 @@ test("manifest push has an exclusive file operand and an optional entry", () => 
     assert.notEqual(result.status, 0);
     assert.match(result.stdout + result.stderr, /--manifest/);
   }
+});
+
+// Exercise the CLI in a separate process without inheriting a developer's session.
+const secret = "test-credential-123456";
+function folder(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rnl-session-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function cli(args, env = {}, prefix = [SCRIPT]) {
+  const child = spawn(process.execPath, [...prefix, ...args], {
+    env: { ...process.env, RNL_VIEWER_SESSION: "", RNL_PANEL_URL: "", RNL_CONTROL_TOKEN: secret, ...env },
+    windowsHide: true,
+  });
+  let out = "", err = "";
+  child.stdout.setEncoding("utf8").on("data", s => { out += s; });
+  child.stderr.setEncoding("utf8").on("data", s => { err += s; });
+  const [status] = await once(child, "close");
+  assert.doesNotMatch(out, /test-credential-123456|#k=/);
+  assert.equal(err, "");
+  const result = JSON.parse(out);
+  assert.equal(status === 0, result.ok, out);
+  return result;
+}
+
+async function bridge(t, handle) {
+  const server = createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, "Bearer " + secret);
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const data = handle(req.url, text ? JSON.parse(text) : null);
+    res.writeHead(data.pending ? 202 : 200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(data));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  return "http://localhost:" + server.address().port;
+}
+
+test("private session save, discovery, health, control exec polling and reload", async t => {
+  const file = path.join(folder(t), "session.json");
+  const calls = [];
+  const url = await bridge(t, (route, body) => {
+    if (route === "/control/health") return { ok: true, ready: true };
+    if (route === "/control/result?id=7") return { ok: true, result: "done" };
+    calls.push(body);
+    if (body.state) return { ok: true, result: { file: { path: "one.sp" }, circuit: "demo" } };
+    if (body.command === "reload") return { ok: true };
+    return { pending: true, id: 7 };
+  });
+  assert.equal((await cli(["session", "save", "--url", url, "--session-file", file, "--check"])).ready, true);
+  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const env = { RNL_VIEWER_SESSION: file };
+  assert.equal((await cli(["session", "status"], env)).kind, "control");
+  assert.equal((await cli(["exec", "list-comments", "--arg", "withMarks=true", "--arg", "withContext=false"], env)).result, "done");
+  assert.deepEqual(calls[0].args, { withMarks: true, withContext: false });
+  assert.equal((await cli(["sync", "one.sp"], env)).reloaded, true);
+  assert.equal(calls.at(-1).command, "reload");
+  assert.equal((await cli(["sync", "two.sp"], env)).code, "stale");
+  assert.equal((await cli(["session", "status", "--control-url", url, "--token-env", "TEST_TOKEN"], { TEST_TOKEN: secret })).ready, true);
+  for (const args of [["--token", secret], ["--token=" + secret], ["--key", secret], ["--control-url", "http://example.org:8888"]]) {
+    assert.equal((await cli(["session", "status", ...args])).ok, false);
+  }
+});
+
+test("review joins stable pages and protects inputs on export", async t => {
+  const dir = folder(t);
+  const [session, source, out] = ["session", "one.sp", "bundle.json"].map(f => path.join(dir, f));
+  fs.writeFileSync(source, "original");
+  let stale = null, empty = false;
+  const url = await bridge(t, (_, { command, args }) => {
+    assert.equal(command, "list-comments");
+    const offset = args.offset;
+    return { ok: true, result: {
+      level: stale === "level" && offset ? "child" : "top",
+      host: stale === "host" && offset ? "spectre" : "spice", offset, total: 2,
+      revision: { document_sha256: stale === "hash" && offset ? "second" : "first", sources: [{ path: source }] },
+      comments: empty ? [] : [{ id: offset, marks: args.withMarks, context: args.withContext }],
+      ...(offset ? {} : { truncated: true }),
+    } };
+  });
+  await cli(["session", "save", "--session-file", session, "--url", url]);
+  const review = (...args) => cli(["review", "--session-file", session, ...args]);
+  const meta = await review("--json-out", out);
+  assert.equal(meta.returned, 2);
+  assert.equal(meta.bytes, fs.statSync(out).size);
+  assert.equal(meta.comments, undefined);
+  const data = JSON.parse(fs.readFileSync(out, "utf8"));
+  assert.deepEqual(data.comments.map(c => c.id), [0, 1]);
+  assert.ok(data.comments.every(c => c.marks && c.context));
+  assert.equal(data.truncated, undefined);
+  const one = await review("--limit", "1", "--no-context", "--no-marks");
+  assert.deepEqual(one.comments, [{ id: 0, context: false, marks: false }]);
+  for (const target of [source, session]) assert.equal((await review("--json-out", target)).ok, false);
+  assert.equal(fs.readFileSync(source, "utf8"), "original");
+  for (stale of ["hash", "level", "host"]) {
+    assert.equal((await review()).code, "stale");
+  }
+  empty = true;
+  assert.equal((await review()).code, "busy");
+});
+
+// Substitute only the viewer process so the real CLI parser, environment and wire format run on all platforms.
+const panelStub = [
+  "--input-type=module", "-e", `
+    import child from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    import { pathToFileURL } from "node:url";
+    const replies = JSON.parse(process.env.REPLIES);
+    child.spawnSync = (_, args, opts) => {
+      if (args.includes("--version") || args.includes("-NoProfile")) return { status: 0, stdout: "0.7.1" };
+      const [op, response] = replies.shift();
+      if (!args.includes(op) || opts.env.RNL_PANEL_KEY !== process.env.TEST_KEY || args.includes(process.env.TEST_KEY)) throw Error("bad panel invocation");
+      if (op === "--panel-push" && !args.includes("--no-browser")) throw Error("expected --no-browser");
+      if (op === "--panel-pull" && !args.includes("--out")) throw Error("expected --out");
+      const text = JSON.stringify(response);
+      return { status: response.ok ? 0 : 1, stdout: opts.encoding ? text : Buffer.from(text) };
+    };
+    syncBuiltinESMExports();
+    const script = process.argv[1];
+    process.argv[1] = "panel-test-driver";
+    const { main } = await import(pathToFileURL(script));
+    process.exitCode = await main(process.argv.slice(2));
+    if (replies.length) throw Error("unused responses");
+  `, SCRIPT,
+];
+
+test("legacy and JSON panel discovery, pull before review, bounded sync retries", async t => {
+  const dir = folder(t);
+  const file = path.join(dir, "session");
+  const legacy = path.join(dir, "old.url");
+  const header = "http://127.0.0.1:5001/?shell=panel#k=" + secret + "\npanel: port=5001 key=" + secret + "\n";
+  fs.writeFileSync(legacy, header);
+  let ready = "";
+  createPushHeaderFilter({ sessionFile: file, entry: "one.sp", writeStdout: line => { ready += line; }, onAbort: assert.fail }).push(header);
+  assert.doesNotMatch(ready, /test-credential|#k=/);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).key, secret);
+  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  for (const target of [file, legacy]) assert.equal((await cli(["session", "status", "--url-file", target])).kind, "panel");
+  for (const flag of ["--url-file", "--from-url-file"]) {
+    const bad = await cli(["push", SCRIPT, flag, legacy, "--session-file", legacy]);
+    assert.equal(bad.ok, false);
+    assert.equal(fs.readFileSync(legacy, "utf8"), header);
+  }
+  const run = (args, replies) => cli([...args, "--session-file", file], {
+    REPLIES: JSON.stringify(replies), TEST_KEY: secret, RNL_VIEWER: process.execPath,
+  }, panelStub);
+  const pull = ["--panel-pull", { ok: true, pendingCount: 1 }];
+  const page = ["--panel-exec", { ok: true, result: { offset: 0, total: 0, comments: [] } }];
+  assert.equal((await run(["review"], [page])).returned, 0);
+  const pages = [0, 1].map(offset => ["--panel-exec", { ok: true, result: {
+    level: "demo", host: "spice", offset, total: 2, comments: [{ id: offset }],
+  } }]);
+  assert.equal((await run(["review"], pages)).returned, 2);
+  assert.deepEqual((await run(["exec", "list-comments"], [page])).result.comments, []);
+  const output = path.join(dir, "out.rnl");
+  assert.equal((await run(["review", "--pull-out", output], [pull, page])).pulled.pendingCount, 1);
+  assert.equal((await run(["review", "--pull-out", output], [["--panel-pull", { ok: false, code: "conflict" }]])).code, "conflict");
+  assert.equal((await run(["review", "--pull-out", output, "--json-out", output], [])).ok, false);
+  const push = response => ["--panel-push", response];
+  const sync = replies => run(["sync", "one.sp", "--retry-delay", "0"], replies);
+  const receipt = await sync([push({ ok: false, reason: "busy" }), push({ ok: true, result: { reloaded: true, rev: 3, persisted: false } })]);
+  assert.deepEqual([receipt.attempts, receipt.rev, receipt.persisted], [2, 3, false]);
+  for (const reason of ["pending-comments", "stale", "port-in-use", "not-found"]) {
+    assert.equal((await sync([push({ ok: false, reason })])).code, reason);
+  }
+  assert.equal((await sync([push({ ok: true, result: {} })])).code, "protocol");
+  const timeout = push({ ok: false, code: "timeout" });
+  assert.equal((await sync([timeout, timeout, timeout])).code, "timeout");
 });
