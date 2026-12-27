@@ -70,6 +70,7 @@ pub struct App {
     pub version: String,
     /// The file the browser was told to open, which holds the one-time address: removed once the address is used.
     pub address_file: Mutex<Option<PathBuf>>,
+    pub(crate) session_file: Option<crate::cli::SessionFile>,
     /// The folders of this run (the browser's profile): removed when the run ends.
     pub run_dirs: Mutex<Vec<PathBuf>>,
     /// The bytes of the bodies being read now.
@@ -109,6 +110,9 @@ impl App {
     /// Everything of this run that is to go with it: the address file, and the browser's profile.
     pub fn clean_up(&self) {
         self.remove_address_file();
+        if let Some(session) = &self.session_file {
+            session.remove();
+        }
         for dir in self.run_dirs.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default() {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -903,6 +907,7 @@ pub(crate) mod tests {
             unsaved: AtomicUsize::new(0),
             version: "test".into(),
             address_file: Mutex::new(None),
+            session_file: None,
             run_dirs: Mutex::new(Vec::new()),
             bodies: AtomicUsize::new(0),
             last_solve: Default::default(),

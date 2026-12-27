@@ -17,7 +17,8 @@
 //!   --settings FILE   keep the settings in FILE
 //!   --minimal         open the page in minimal mode for this launch
 //!   --agent-control   let an agent run the page's commands through the program: the address and the token to ask with
-//!                     are printed on a line `control: URL token=TOKEN`, and nowhere else (control.rs)
+//!                     are printed on a line `control: URL token=TOKEN` unless a private session file was requested
+//!   --session-file PATH  publish the private control session at PATH
 //!   --version, --help
 //!
 //!   rnl-viewer-local --control URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...
@@ -139,6 +140,7 @@ struct Options {
     reload_on_change: bool,
     minimal: bool,
     agent_control: bool,
+    session_file: Option<PathBuf>,
     allow: Vec<PathBuf>,
     manifests: Vec<PathBuf>,
     site: Option<PathBuf>,
@@ -166,7 +168,8 @@ usage: rnl-viewer-local [OPTIONS] [FILE]...
   --site DIR        serve the web viewer from DIR instead of the copy in the program
   --settings FILE   keep the settings in FILE (default: ~/.config/rnl-viewer-local/settings.json)
   --agent-control   let an agent run the page's commands through the program: the address and the token
-                    to ask with are printed on a line `control: URL token=TOKEN`, and nowhere else
+                    to ask with are printed on a line `control: URL token=TOKEN`
+  --session-file PATH  write the control token to PATH instead of stdout (requires --agent-control)
   --version, --help
 
 usage: rnl-viewer-local --control URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...
@@ -187,6 +190,7 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
         reload_on_change: false,
         minimal: false,
         agent_control: false,
+        session_file: None,
         allow: Vec::new(),
         manifests: Vec::new(),
         site: None,
@@ -204,6 +208,7 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
             "--reload-on-change" => o.reload_on_change = true,
             "--minimal" => o.minimal = true,
             "--agent-control" => o.agent_control = true,
+            "--session-file" => o.session_file = Some(value("--session-file")?.into()),
             "--browser" if finds => o.named_browser = Some(value("--browser")?),
             "--manifest" => o.manifests.push(PathBuf::from(value("--manifest")?)),
             "--allow" => o.allow.push(PathBuf::from(value("--allow")?)),
@@ -223,6 +228,9 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
             flag if flag.starts_with("--") => return Err(format!("{flag} is not an option (--help lists them)")),
             file => o.files.push(PathBuf::from(file)),
         }
+    }
+    if o.session_file.is_some() && !o.agent_control {
+        return Err("--session-file requires --agent-control".into());
     }
     Ok(o)
 }
@@ -348,6 +356,70 @@ pub(crate) fn viewer_listener<T>(
     Err(format!("could not find a browser-compatible port after {PORT_ATTEMPTS} attempts; specify --port N"))
 }
 
+pub(crate) struct SessionFile {
+    path: PathBuf,
+    port: u16,
+    token: String,
+}
+
+impl SessionFile {
+    fn write(path: PathBuf, port: u16, token: &str) -> Result<Self, String> {
+        use std::io::Write;
+        if path.exists() {
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let old = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
+            if !bytes.is_empty() && !(old["version"] == 1 && old["kind"] == "control") {
+                return Err("refusing to overwrite a non-control session file".into());
+            }
+        }
+        let updated = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let data = serde_json::json!({
+            "version": 1, "kind": "control", "port": port, "token": token,
+            "url": format!("http://127.0.0.1:{port}"), "pid": std::process::id(),
+            "updatedAt": updated.as_millis().to_string()
+        });
+        let temp = path.with_file_name(format!(".session-{}", security::random_hex()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&temp).map_err(|e| format!("cannot create session file: {e}"))?;
+        let written = writeln!(file, "{data}").and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(e) = written.and_then(|_| std::fs::rename(&temp, &path)) {
+            let _ = std::fs::remove_file(temp);
+            return Err(format!("cannot publish session file: {e}"));
+        }
+        Ok(Self { path, port, token: token.into() })
+    }
+
+    pub(crate) fn remove(&self) {
+        let Ok(bytes) = std::fs::read(&self.path) else { return };
+        let Ok(data) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return };
+        if data["kind"] == "control" && data["port"] == self.port && data["token"] == self.token {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+impl Drop for SessionFile {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+// The static site is public even before the browser signs in.
+fn check_session_location(site: &assets::Site, file: &std::path::Path) -> Result<(), String> {
+    let assets::Site::Directory(root) = site else { return Ok(()) };
+    let root = files::canonical(root).ok_or("cannot resolve --site")?;
+    let absolute = std::path::absolute(file).map_err(|e| e.to_string())?;
+    let parent = absolute.parent().and_then(files::canonical).ok_or("cannot resolve --session-file folder")?;
+    if parent.starts_with(&root) || files::canonical(file).is_some_and(|p| p.starts_with(&root)) {
+        return Err("--session-file must be outside --site".into());
+    }
+    Ok(())
+}
+
 fn run(options: Options, program: &Program) -> Result<(), String> {
     let site = match &options.site {
         Some(dir) => assets::Site::Directory(dir.clone()),
@@ -355,6 +427,9 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
     };
     if site.is_empty() {
         return Err("this program has no web viewer in it: build it with `node apps/web/build.mjs` and rebuild, or give --site DIR".into());
+    }
+    if let Some(file) = &options.session_file {
+        check_session_location(&site, file)?;
     }
     let settings = settings::Settings::open(options.settings.clone().unwrap_or_else(|| program.settings.clone()))?;
     let roots = files::Roots::default();
@@ -388,7 +463,13 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
         Some((control, token)) => (Some(control), Some(token)),
         None => (None, None),
     };
+    let session_file = options
+        .session_file
+        .zip(control_token.as_deref())
+        .map(|(path, key)| SessionFile::write(path, port, key))
+        .transpose()?;
     let app = Arc::new(App {
+        session_file,
         site,
         auth,
         roots,
@@ -420,8 +501,8 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
     if !options.browser {
         println!("{address}");
     }
-    // (the token of the control, on this program's output alone: the page has it not, nor any file)
-    if let Some(token) = &control_token {
+    // Keep the original protocol unless the caller chose private file delivery.
+    if let (Some(token), None) = (&control_token, &app.session_file) {
         println!("control: http://127.0.0.1:{port}/control token={token}");
     }
     println!("{} {}: serving on http://127.0.0.1:{port}/ (this computer only)", program.title, version());
@@ -450,6 +531,7 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
             Ok(browser) => {
                 if !launch::acceptable(browser.kind, browser.major) {
                     eprintln!("{}", launch::too_old(&browser));
+                    app.clean_up();
                     std::process::exit(1);
                 }
                 let profile = launch::profile_dir()?;
@@ -693,6 +775,53 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Options, String> {
         parse(&local("test"), list.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn private_sessions_cannot_be_published_in_the_static_site() {
+        let (_guard, dir) = crate::test_dir("private-session");
+        let root = dir.join("site");
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        let site = assets::Site::Directory(root.clone());
+        for file in [root.clone(), root.join("session"), root.join("nested/session")] {
+            assert!(check_session_location(&site, &file).is_err());
+        }
+        check_session_location(&site, &dir.join("session")).unwrap();
+    }
+
+    #[test]
+    fn session_file_requires_control_and_removes_only_its_own_record() {
+        assert!(args(&["--session-file", "session"]).unwrap_err().contains("--agent-control"));
+        assert!(args(&["--agent-control"]).unwrap().session_file.is_none());
+        assert_eq!(
+            args(&["--session-file", "session", "--agent-control"]).unwrap().session_file,
+            Some("session".into())
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session");
+        std::fs::write(&path, "legacy panel file").unwrap();
+        assert!(SessionFile::write(path.clone(), 1234, "first").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "legacy panel file");
+        std::fs::remove_file(&path).unwrap();
+        let first = SessionFile::write(path.clone(), 1234, "first").unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(data["version"], 1);
+        assert_eq!(data["kind"], "control");
+        assert_eq!(data["url"], "http://127.0.0.1:1234");
+        assert_eq!(data["token"], "first");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let second = SessionFile::write(path.clone(), 1234, "second").unwrap();
+        drop(first);
+        assert!(path.exists());
+        let third = SessionFile::write(path.clone(), 4321, "second").unwrap();
+        drop(second);
+        assert!(path.exists());
+        drop(third);
+        assert!(!path.exists());
     }
 
     #[test]

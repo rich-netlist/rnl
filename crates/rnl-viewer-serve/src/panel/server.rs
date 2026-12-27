@@ -104,6 +104,7 @@ struct ResultBody {
     #[serde(default)]
     result: Value,
     error: Option<String>,
+    reason: Option<String>,
 }
 
 fn send(stream: &mut TcpStream, response: Response, proof: &str, time: Duration) -> io::Result<()> {
@@ -222,7 +223,14 @@ pub(super) fn serve(listener: TcpListener, options: Options, port: u16, job: Val
                 failure(code, message)
             })
         } else {
-            Err(failure("page", body.error.as_deref().unwrap_or("panel job failed")))
+            let mut error = failure("page", body.error.as_deref().unwrap_or("panel job failed"));
+            // Only the session helper opts in. Preserve the existing CLI error envelope.
+            if std::env::var_os("RNL_PANEL_REPORT_REASON").is_some() {
+                if let Some(reason) = body.reason {
+                    error["reason"] = json!(reason);
+                }
+            }
+            Err(error)
         };
         let response = match &output {
             Ok(value) => {

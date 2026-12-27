@@ -4,7 +4,10 @@
 // and forwards push/exec/pull while safely capturing Windows GUI-subsystem stdout.
 // Licence: MIT (see ../LICENSE.md).
 
-import { createHash } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { randomUUID, createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import {
   createReadStream,
@@ -147,6 +150,7 @@ export function extractPortAndKey(raw) {
     .filter(Boolean);
   for (const line of lines) {
     if (/^https?:\/\//i.test(line)) {
+      if (!/^http:\/\/(?:127\.0\.0\.1|localhost):\d+(?:[/?#]|$)/i.test(line)) throw new Error("Expected http:// on loopback (127.0.0.1 or localhost)");
       let u;
       try {
         u = new URL(line);
@@ -193,6 +197,10 @@ export function normalizeExecArgs(rawPairs) {
     const eq = value.indexOf("=");
     const key = value.slice(0, eq);
     const val = value.slice(eq + 1);
+    if ((key === "withMarks" || key === "withContext") && (val === "true" || val === "false")) {
+      out.push("--json", value);
+      continue;
+    }
     if (NUMERIC_OR_ARRAY_KEYS.has(key)) {
       try {
         const parsed = JSON.parse(val);
@@ -609,6 +617,387 @@ async function resolveOrInstall(opts) {
   return installViewer(opts.tag);
 }
 
+// A session file is a credential. Publish only fully written, private files.
+function atomicFile(file, data) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const temp = path.join(path.dirname(file), ".rnl-" + randomUUID());
+  try {
+    writeFileSync(temp, data, { mode: 0o600, flag: "wx" });
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+function nativePath(file) {
+  return process.platform === "win32" ? file.replace(/^\/([A-Za-z]:\/)/, "$1") : file;
+}
+
+function canonical(file) {
+  const name = path.resolve(nativePath(file));
+  let parent = name;
+  while (!existsSync(parent) && path.dirname(parent) !== parent) parent = path.dirname(parent);
+  const resolved = path.resolve(realpathSync(parent), path.relative(parent, name));
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function samePath(a, b) {
+  return canonical(a) === canonical(b);
+}
+
+function checkSite(site, ...files) {
+  if (!site) return;
+  const root = canonical(site);
+  for (const file of files.filter(Boolean)) {
+    // The file can be a link now, but an atomic rename replaces the link itself.
+    const target = path.join(canonical(path.dirname(file)), path.basename(file));
+    for (const name of [target, canonical(file)]) {
+      const rel = path.relative(root, name);
+      if (!path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep)) {
+        throw new Error("Keep private session and URL files outside --site");
+      }
+    }
+  }
+}
+
+function protectSources(output, entry, sources) {
+  const root = entry && path.isAbsolute(nativePath(entry)) ? path.dirname(nativePath(entry)) : null;
+  for (const source of sources) {
+    if (typeof source !== "string" || !source) continue;
+    const file = nativePath(source);
+    if (path.isAbsolute(file)) {
+      protect(output, [file]);
+    } else {
+      if (root) protect(output, [path.resolve(root, file)]);
+      // A panel sync can change directories without rewriting the original session entry.
+      const suffix = path.normalize(file).replace(/^(\.\.[\\/])+/, "");
+      if (canonical(output).endsWith(path.sep + (process.platform === "win32" ? suffix.toLowerCase() : suffix))) {
+        throw new Error("Output could overwrite a relative source file");
+      }
+    }
+  }
+}
+
+function protect(file, sources) {
+  if (file && sources.some(s => s && samePath(file, s))) throw new Error("Output would overwrite a protected input or another output");
+}
+
+function integer(value, min, max) {
+  if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) {
+    throw new Error(`Expected an integer from ${min} to ${max}`);
+  }
+  return Number(value);
+}
+
+function controlSession(url, token) {
+  const match = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/control)?\/?$/i.exec(url);
+  if (!match) throw new Error("Expected an HTTP loopback control URL with a port");
+  const port = integer(match[1], 1, 65535);
+  if (typeof token !== "string" || !/^[A-Za-z0-9._~-]+$/.test(token)) throw new Error("Invalid or missing control credential");
+  return { version: 1, kind: "control", port, url: `http://127.0.0.1:${port}`, token };
+}
+
+function saveSession(file, session) {
+  if (existsSync(file)) {
+    const old = readFileSync(file, "utf8");
+    if (old.trim()) {
+      let data;
+      try { data = JSON.parse(old); } catch { throw new Error("Refusing to replace a non-session file"); }
+      if (data?.version !== 1 || data.kind !== session.kind) throw new Error("Expected a matching session file");
+    }
+  }
+  atomicFile(file, JSON.stringify({ ...session, updatedAt: String(Date.now()) }) + "\n");
+}
+
+function readSession(file) {
+  const text = readFileSync(file, "utf8").trim();
+  if (!text.startsWith("{")) return { kind: "panel", ...extractPortAndKey(text), file };
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error("Invalid session JSON"); }
+  if (data.version === 1 && data.kind === "control") {
+    const session = controlSession(data.url, data.token);
+    if (session.port === data.port) return { ...session, file, entry: data.entry };
+  }
+  if (data.version === 1 && data.kind === "panel" && typeof data.url === "string") {
+    const { port, key } = extractPortAndKey(data.url);
+    if (key && key === data.key && port === data.port) return { kind: "panel", port, key, file, entry: data.entry };
+  }
+  throw new Error("Invalid session record");
+}
+
+function discover(opts) {
+  const direct = opts.url || opts.urlEnv || opts.port != null;
+  const file = opts.sessionFile || opts.urlFile || opts.fromUrlFile;
+  if ([opts.sessionFile, opts.urlFile, opts.fromUrlFile].filter(Boolean).length > 1) throw new Error("Choose one session file");
+  if (opts.controlUrl) {
+    if (file || direct) throw new Error("Choose one session target");
+    return controlSession(opts.controlUrl, process.env[opts.tokenEnv || "RNL_CONTROL_TOKEN"]);
+  }
+  if (file || (!direct && process.env.RNL_VIEWER_SESSION)) {
+    const session = readSession(file || process.env.RNL_VIEWER_SESSION);
+    if (session.kind === "control" && (direct || opts.keyEnv)) throw new Error("Choose one session target");
+    if (session.kind === "panel") {
+      if (opts.keyEnv) session.key = process.env[opts.keyEnv];
+      else session.key ||= process.env.RNL_PANEL_KEY;
+      if (opts.port != null) session.port = integer(opts.port, 1, 65535);
+    }
+    return session;
+  }
+  return { kind: "panel", ...readConnection({ ...opts, port: opts.port ?? null }, true) };
+}
+
+// Do not echo credentials even if a peer includes them in a diagnostic.
+function publicText(value, session) {
+  const text = String(value).replace(/#k=[^\s"']+/gi, "[redacted]");
+  const secret = session?.token || session?.key;
+  return secret ? text.replaceAll(secret, "[redacted]") : text;
+}
+
+function problem(code, message) {
+  return Object.assign(new Error(message), { sessionCode: code });
+}
+
+// Use a direct IPv4 connection, even for localhost. Never follow redirects or use a proxy.
+async function controlRequest(session, body, timeout = 120) {
+  const signal = AbortSignal.timeout(timeout * 1000);
+  let route = body ? "/control" : "/control/health";
+  for (;;) {
+    let status, data;
+    try {
+      const response = await new Promise((resolve, reject) => {
+        const req = httpRequest({
+          hostname: "127.0.0.1", port: session.port, path: route, agent: false, signal,
+          method: body ? "POST" : "GET",
+          headers: { Authorization: "Bearer " + session.token, "Content-Type": "application/json" },
+        }, resolve);
+        req.on("error", reject);
+        req.end(body ? JSON.stringify(body) : undefined);
+      });
+      status = response.statusCode;
+      const chunks = [];
+      for await (const chunk of response) chunks.push(chunk);
+      data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (error) {
+      if (signal.aborted) throw problem("timeout", "Control request timed out");
+      if (error instanceof SyntaxError) throw problem("protocol", "Invalid control response");
+      throw problem("connection", "Cannot reach the control bridge");
+    }
+    if (status === 202 && Number.isSafeInteger(data?.id) && data.id > 0) {
+      route = "/control/result?id=" + data.id;
+      body = null;
+      await delay(150, undefined, { signal }).catch(() => { throw problem("timeout", "Control request timed out"); });
+      continue;
+    }
+    if (status !== 200 || data?.ok !== true) {
+      const code = data?.reason || (status === 403 ? "forbidden" : "failed");
+      throw problem(publicText(code, session), publicText(data?.message || data?.error || "Control request failed", session));
+    }
+    return data;
+  }
+}
+
+function commandArgs(pairs) {
+  const flat = normalizeExecArgs(pairs);
+  const args = Object.create(null);
+  for (let i = 0; i < flat.length; i += 2) {
+    const pair = flat[i + 1], at = pair.indexOf("="), value = pair.slice(at + 1);
+    try { args[pair.slice(0, at)] = flat[i] === "--json" || value === "true" || value === "false" ? JSON.parse(value) : value; }
+    catch { throw new Error("Invalid JSON argument"); }
+  }
+  return args;
+}
+
+function panelCall(session, args, timeout = 60) {
+  const viewer = locateViewer();
+  if (!viewer.ok) throw problem("not-found", "No compatible viewer found");
+  const run = spawnSync(viewer.exe, [...viewer.prefix, ...args, "--port", String(session.port), "--timeout", String(timeout)], {
+    windowsHide: true, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    env: mergeNoProxy({ ...process.env, RNL_PANEL_KEY: session.key, RNL_PANEL_REPORT_REASON: "1" }),
+  });
+  if (run.error) throw problem("spawn", "Could not run the viewer");
+  let answer;
+  try { answer = JSON.parse(run.stdout.trim().split(/\r?\n/).at(-1)); }
+  catch { throw problem("protocol", "Missing panel receipt"); }
+  if (run.status !== 0 || answer?.ok !== true) {
+    let code = answer?.reason || answer?.code || "failed";
+    // Older bridges forward a page error without its reason.
+    if (code === "page" && ["A dialog is open in the panel.", "A sketch draft is currently being edited in the panel.",
+      "Panel session is syncing updates from another tab."].includes(answer.error)) code = "busy";
+    throw problem(publicText(code, session), publicText(answer?.error || "Panel request failed", session));
+  }
+  return answer;
+}
+
+function sessionOptions(cmd, argv) {
+  const strings = ["session-file", "url-file", "control-url", "token-env", "url", "url-env", "key-env", "port", "timeout"];
+  const flags = [];
+  if (cmd === "review") {
+    strings.push("id", "layer", "source", "offset", "limit", "pull-out", "json-out");
+    flags.push("force", "keep", "no-context", "no-marks");
+  } else if (cmd === "sync") {
+    strings.push("manifest", "entry", "level", "site", "lang", "from-url-file", "retries", "retry-delay");
+    flags.push("include-std", "auto-include", "no-browser");
+  } else if (cmd === "save") flags.push("check");
+  const options = Object.fromEntries([...strings.map(k => [k, { type: "string" }]), ...flags.map(k => [k, { type: "boolean" }])]);
+  let parsed;
+  try { parsed = parseArgs({ args: argv, options, allowPositionals: cmd === "sync" }); }
+  catch { throw new Error("Invalid " + cmd + " arguments. See --help."); }
+  if (parsed.positionals.length > 1) throw new Error("Expected at most one file");
+  const opts = { file: parsed.positionals[0] };
+  for (const [name, value] of Object.entries(parsed.values)) {
+    if (value === "") throw new Error("Missing value for --" + name);
+    opts[name.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = value;
+  }
+  if (opts.timeout !== undefined) opts.timeout = integer(opts.timeout, 1, 3600);
+  return opts;
+}
+
+function requirePanel(session) {
+  if (!session.port || !KEY_RE.test(session.key || "")) throw new Error("An existing panel session is required");
+}
+
+async function runSession([action, ...argv]) {
+  if (!["save", "status"].includes(action)) throw new Error("Expected session save or status");
+  const opts = sessionOptions(action, argv);
+  let session;
+  if (action === "save") {
+    if (!opts.sessionFile || Boolean(opts.url || opts.controlUrl) === Boolean(opts.port) || opts.urlFile || opts.urlEnv || opts.keyEnv || (opts.url && opts.controlUrl)) {
+      throw new Error("Use --session-file with either --url or --port");
+    }
+    session = controlSession(opts.url || opts.controlUrl || "http://127.0.0.1:" + opts.port, process.env[opts.tokenEnv || "RNL_CONTROL_TOKEN"]);
+  } else session = discover(opts);
+  const result = { ok: true, op: "session " + action, kind: session.kind, port: session.port };
+  if (session.kind === "panel") requirePanel(session);
+  else if (action === "status" || opts.check) {
+    const health = await controlRequest(session, null, opts.timeout);
+    if (typeof health.ready !== "boolean") throw problem("protocol", "Invalid health reply");
+    result.ready = health.ready;
+  }
+  if (action === "save") saveSession(opts.sessionFile, session);
+  printJson(result);
+  return 0;
+}
+
+// A large review may need more pages than the bridge admits in one second.
+async function reviewRequest(session, body, timeout) {
+  for (let retry = 0; ; retry++) {
+    try { return await controlRequest(session, body, timeout); }
+    catch (error) {
+      if (error.sessionCode !== "too-fast" || retry >= 5) throw error;
+      await delay(250);
+    }
+  }
+}
+
+// Both transports return the same page. Advance by the actual count, since a
+// drawing-heavy page may hit the response budget well before the requested limit.
+async function review(session, opts) {
+  const { kind } = session;
+  const args = { withMarks: !opts.noMarks, withContext: !opts.noContext };
+  for (const k of ["id", "layer", "source"]) if (opts[k] !== undefined) args[k] = opts[k];
+  if (opts.limit !== undefined) args.limit = integer(opts.limit, 1, 200);
+  args.offset = integer(opts.offset ?? 0, 0, Number.MAX_SAFE_INTEGER);
+  const auto = opts.limit === undefined && opts.offset === undefined;
+  if ((opts.force || opts.keep) && !opts.pullOut) throw new Error("--force and --keep require --pull-out");
+  protect(opts.jsonOut, [session.file, opts.pullOut, session.entry]);
+  let pulled;
+  if (opts.pullOut) {
+    if (kind !== "panel") throw new Error("--pull-out requires a panel");
+    protect(opts.pullOut, [session.file, session.entry]);
+    const flags = ["--panel-pull", "--out", path.resolve(opts.pullOut)];
+    if (opts.force) flags.push("--force");
+    if (opts.keep) flags.push("--keep");
+    const { pendingCount, path: output, bytes } = panelCall(session, flags, opts.timeout);
+    pulled = { pendingCount, path: output, bytes };
+  }
+  let state = kind === "control" && opts.jsonOut
+    ? (await reviewRequest(session, { state: true }, opts.timeout)).result : null;
+  let bundle;
+  for (;;) {
+    const command = "list-comments";
+    const reply = kind === "control" ? await reviewRequest(session, { command, args }, opts.timeout)
+      : panelCall(session, ["--panel-exec", command, ...Object.entries(args).flatMap(([k, v]) => ["--json", k + "=" + JSON.stringify(v)])], opts.timeout);
+    const page = reply.result;
+    if (!Array.isArray(page?.comments) || !Number.isSafeInteger(page.total) || page.total < 0 || page.offset !== args.offset) {
+      throw problem("protocol", "Invalid review page");
+    }
+    if (bundle && (page.level !== bundle.level || page.host !== bundle.host || page.total !== bundle.total ||
+        page.revision?.document_sha256 !== bundle.revision?.document_sha256)) {
+      throw problem("stale", "The document changed while reading comments");
+    }
+    bundle ??= { ...page, comments: [] };
+    bundle.comments.push(...page.comments);
+    if (!auto) break;
+    args.offset += page.comments.length;
+    if (args.offset > page.total) throw problem("stale", "Review exceeded the reported comment count");
+    if (!page.truncated && args.offset === page.total) break;
+    if (!page.comments.length) throw problem("busy", "Review pagination made no progress");
+    delete bundle.truncated;
+  }
+  const meta = { ok: true, op: "review", kind, level: bundle.level, host: bundle.host, total: bundle.total,
+    returned: bundle.comments.length, ...(pulled ? { pulled } : {}) };
+  const result = { ...meta, ...bundle };
+  if (!opts.jsonOut) return result;
+  if (kind === "panel" && !bundle.revision?.sources?.length) {
+    state = panelCall(session, ["--panel-exec", "state"], opts.timeout).result;
+  }
+  const out = path.resolve(nativePath(opts.jsonOut));
+  const entry = state?.file?.path;
+  protectSources(out, entry && path.isAbsolute(nativePath(entry)) ? entry : session.entry, [
+    entry, ...(state?.files ?? []), ...(bundle.revision?.sources ?? []).map(f => f.path),
+    ...(bundle.revision?.comment_files ?? []),
+  ]);
+  const text = JSON.stringify(result, null, 2) + "\n";
+  atomicFile(out, text);
+  return { ...meta, path: out, bytes: Buffer.byteLength(text) };
+}
+
+async function sync(session, opts) {
+  checkSite(opts.site, session.file);
+  const retries = integer(opts.retries ?? 2, 0, 10);
+  const wait = integer(opts.retryDelay ?? 400, 0, 30000);
+  const { kind } = session;
+  const flags = ["--panel-push", "--no-browser"];
+  if (kind === "panel") {
+    if (Boolean(opts.file) === Boolean(opts.manifest) || (opts.entry && !opts.manifest)) throw new Error("Use FILE or --manifest PATH [--entry NAME]");
+    if (opts.includeStd) flags.push("--include-std");
+    if (opts.autoInclude) flags.push("--auto-include");
+    for (const k of ["level", "site", "lang", "entry"]) if (opts[k]) flags.push("--" + k, opts[k]);
+    if (opts.manifest) flags.push("--manifest");
+    flags.push(path.resolve(opts.manifest || opts.file));
+  } else if (opts.manifest || opts.entry || opts.lang || opts.site || opts.level || opts.autoInclude || opts.includeStd) {
+    throw new Error("Control sync supports reload of the current file only");
+  }
+  for (let attempts = 1; ; attempts++) {
+    const meta = { ok: true, op: "sync", kind, attempts, reloaded: true };
+    try {
+      if (kind === "panel") {
+        const { result } = panelCall(session, flags, opts.timeout);
+        if (result?.reloaded !== true || !Number.isSafeInteger(result.rev) || result.rev < 0) throw problem("protocol", "Missing panel reload confirmation");
+        return { ...meta, rev: result.rev, entry: result.entry, level: result.level, ...(result.persisted === false ? { persisted: false } : {}) };
+      }
+      const { result } = await controlRequest(session, { state: true }, opts.timeout);
+      if (!result?.file?.path) throw problem("not-found", "No file is open");
+      if (opts.file) {
+        const current = nativePath(result.file.path);
+        const entry = path.isAbsolute(current) ? current : session.entry && nativePath(session.entry);
+        if (!entry || !path.isAbsolute(entry)) {
+          throw problem("stale", "Cannot verify the full file path. Omit FILE to reload the current document or open the target first.");
+        }
+        if (!samePath(opts.file, entry)) throw problem("stale", "The requested file is not the current entry. Open it first.");
+      }
+      const receipt = await controlRequest(session, { command: "reload" }, opts.timeout);
+      if (receipt.waiting || receipt.result === false) throw problem("waiting", "Reload was not confirmed. Check the viewer.");
+      const { result: after } = await controlRequest(session, { state: true }, opts.timeout);
+      if (after?.dialog || !after?.file?.path || !after.circuit) throw problem("failed", "No active circuit confirmed after reload");
+      return { ...meta, circuit: after.circuit, file: after.file };
+    } catch (error) {
+      if (attempts > retries || !["busy", "timeout"].includes(error.sessionCode)) throw error;
+      await delay(wait);
+    }
+  }
+}
+
 function readConnection(opts, allowDefaultEnvUrl) {
   let port = null;
   if (opts.port !== null) {
@@ -628,7 +1017,10 @@ function readConnection(opts, allowDefaultEnvUrl) {
     urlText = process.env[opts.urlEnv] || "";
     if (!urlText) throw new Error(`Environment variable ${opts.urlEnv} is empty or unset`);
   } else if (opts.fromUrlFile) {
-    urlText = readFileSync(opts.fromUrlFile, "utf8");
+    const previous = readSession(opts.fromUrlFile);
+    if (previous.kind !== "panel") throw new Error("Push requires a panel");
+    port ??= previous.port;
+    key ||= previous.key;
   } else if (opts.urlFile && allowDefaultEnvUrl) {
     urlText = readFileSync(opts.urlFile, "utf8");
   } else if (allowDefaultEnvUrl && !port && process.env.RNL_PANEL_URL) {
@@ -647,7 +1039,7 @@ export function redactPanelLine(line) {
   return String(line).replace(/#k=[^\s"']+/gi, "#k=[REDACTED]").replace(/\bkey=[^\s"']+/gi, "key=[REDACTED]");
 }
 
-export function createPushHeaderFilter({ urlFile = null, reused = false, writeFile, writeStdout, onAbort }) {
+export function createPushHeaderFilter({ urlFile = null, sessionFile = null, entry, reused = false, writeFile, writeStdout, onAbort }) {
   let buf = "";
   let headerLines = [];
   let passthrough = false;
@@ -686,6 +1078,18 @@ export function createPushHeaderFilter({ urlFile = null, reused = false, writeFi
             abort("protocol", "Unexpected panel header from viewer");
             return;
           }
+          if (sessionFile) {
+            try {
+              const url = headerLines[0];
+              const { port, key } = extractPortAndKey(url);
+              const check = extractPortAndKey(line);
+              if (!key || key !== check.key || port !== check.port) throw new Error("Inconsistent panel header");
+              saveSession(sessionFile, { version: 1, kind: "panel", port, key, url, entry });
+            } catch {
+              abort("io", "Cannot save the panel session");
+              return;
+            }
+          }
           if (urlFile) {
             try {
               writeFile(urlFile, headerLines.join("\n") + "\n");
@@ -695,6 +1099,7 @@ export function createPushHeaderFilter({ urlFile = null, reused = false, writeFi
             }
           }
           const ready = { ok: true, ready: true, port: Number(m[1]) };
+          if (sessionFile) ready.sessionFile = sessionFile;
           if (urlFile) ready.urlFile = urlFile;
           if (reused) ready.reused = true;
           writeStdout(JSON.stringify(ready) + "\n");
@@ -719,8 +1124,9 @@ export function createPushHeaderFilter({ urlFile = null, reused = false, writeFi
   };
 }
 
-function printJson(obj) {
-  process.stdout.write(JSON.stringify(obj) + "\n");
+function printJson(obj, session) {
+  const data = session ? JSON.stringify(obj, (_, value) => typeof value === "string" ? publicText(value, session) : value) : JSON.stringify(obj);
+  process.stdout.write(data + "\n");
 }
 
 function fail(code, error, exitCode = 1) {
@@ -752,6 +1158,14 @@ Commands:
       Note:    --from-url-file reads port and key from an existing URL file without
                overwriting it. Targeting an existing session (--from-url-file,
                --port, --url, or --url-env) redacts #k= and key= on stdout by default.
+  session save --session-file PATH (--url URL | --port P) [--token-env VAR] [--check]
+  session status [session options]
+  review [session options] [--no-marks] [--no-context] [--id ID] [--layer NAME]
+         [--source FILE] [--offset N] [--limit N] [--pull-out FILE [--force] [--keep]] [--json-out FILE]
+  sync [session options] [FILE | --manifest PATH [--entry NAME]] [--retries N] [--retry-delay MS]
+      Session options: --session-file PATH, --url-file PATH, or --control-url URL
+      with --token-env VAR (default RNL_CONTROL_TOKEN). Use --timeout SEC to bound a request.
+      Push can write a private --session-file PATH. Exec can use either session kind.
   exec [options] COMMAND [--arg K=V]... [--json K=JSON]...
       Run a panel command (auto-promotes known numeric/array --arg keys to --json).
       Options: --port P, --key-env VAR, --url URL, --url-env VAR, --url-file PATH,
@@ -762,6 +1176,7 @@ Commands:
                --out FILE, --force, --keep, --timeout SEC.
 
 Environment:
+  RNL_VIEWER_SESSION  Fallback path to a private session file.
   RNL_VIEWER      Explicit viewer executable path.
   RNL_PANEL_KEY   Session key (never passed on argv).
   RNL_PANEL_URL   Fallback panel URL for exec/pull when --port is omitted.
@@ -797,7 +1212,8 @@ async function runPush(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--manifest" && !opts.manifest) opts.manifest = takeValue(argv, i++, a);
+    if (a === "--session-file") opts.sessionFile = takeValue(argv, i++, a);
+    else if (a === "--manifest" && !opts.manifest) opts.manifest = takeValue(argv, i++, a);
     else if (a === "--entry" && !opts.entry) opts.entry = takeValue(argv, i++, a);
     else if (a === "--install") opts.install = true;
     else if (a === "--include-std") opts.includeStd = true;
@@ -831,6 +1247,8 @@ async function runPush(argv) {
     }
   }
   const absFile = path.resolve(opts.manifest ?? opts.file);
+  checkSite(opts.site, opts.sessionFile, opts.urlFile, opts.fromUrlFile);
+  protect(opts.sessionFile, [opts.urlFile, opts.fromUrlFile, absFile]);
   if (!isFile(absFile)) return fail("not-found", `File not found: ${absFile}`);
 
   const conn = readConnection(opts, false);
@@ -866,17 +1284,17 @@ async function runPush(argv) {
     child.stderr.on("data", (chunk) => process.stderr.write(chunk));
 
     let aborted = false;
-    const shouldFilter = Boolean(opts.urlFile || opts.redact || reused);
+    const shouldFilter = Boolean(opts.sessionFile || opts.urlFile || opts.redact || reused);
     if (!shouldFilter) {
       child.stdout.on("data", (chunk) => process.stdout.write(chunk));
     } else {
       const target = opts.urlFile ? path.resolve(opts.urlFile) : null;
       const filter = createPushHeaderFilter({
         urlFile: target,
+        sessionFile: opts.sessionFile && path.resolve(opts.sessionFile), entry: absFile,
         reused,
         writeFile(dest, content) {
-          mkdirSync(path.dirname(dest), { recursive: true });
-          writeFileSync(dest, content, { encoding: "utf8", mode: 0o600 });
+          atomicFile(dest, content);
         },
         writeStdout(text) {
           process.stdout.write(text);
@@ -910,7 +1328,18 @@ async function runPush(argv) {
   });
 }
 
-function runExecOrPull(mode, argv) {
+// Redact credentials in decoded values, never in JSON syntax or arbitrary RNL key assignments.
+function panelOutput(stdout, key) {
+  const text = stdout.toString("utf8");
+  let data;
+  try { data = JSON.parse(text); }
+  catch { return redactPanelLine(text.replaceAll(key, "[redacted]")); }
+  return JSON.stringify(data, (_, value) => typeof value === "string"
+    ? value.replaceAll("#k=" + key, "[redacted]").replaceAll("key=" + key, "[redacted]").replaceAll(key, "[redacted]")
+    : value) + "\n";
+}
+
+async function runExecOrPull(mode, argv) {
   const isExec = mode === "exec";
   const opts = {
     port: null,
@@ -927,7 +1356,10 @@ function runExecOrPull(mode, argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--port") opts.port = takeValue(argv, i++, a);
+    if (a === "--session-file") opts.sessionFile = takeValue(argv, i++, a);
+    else if (isExec && a === "--control-url") opts.controlUrl = takeValue(argv, i++, a);
+    else if (isExec && a === "--token-env") opts.tokenEnv = takeValue(argv, i++, a);
+    else if (a === "--port") opts.port = takeValue(argv, i++, a);
     else if (a === "--key-env") opts.keyEnv = takeValue(argv, i++, a);
     else if (a === "--url") opts.url = takeValue(argv, i++, a);
     else if (a === "--url-env") opts.urlEnv = takeValue(argv, i++, a);
@@ -949,13 +1381,20 @@ function runExecOrPull(mode, argv) {
     }
   }
   if (isExec && !opts.command) throw new Error("exec requires a COMMAND");
+  const conn = discover(opts);
+  if (conn.kind === "control") {
+    if (!isExec || opts.out) throw new Error("Pull and --out require a panel");
+    const body = ["list", "state"].includes(opts.command) ? { [opts.command]: true }
+      : { command: opts.command, args: commandArgs(opts.pairs) };
+    printJson(await controlRequest(conn, body, integer(opts.timeout ?? 120, 1, 3600)), conn);
+    return 0;
+  }
 
   const viewer = locateViewer();
   if (!viewer.ok) {
     printJson(viewer);
     return 1;
   }
-  const conn = readConnection(opts, true);
   if (!conn.port) throw new Error(`${mode} requires --port, --url, --url-env, --url-file, or RNL_PANEL_URL`);
   if (!conn.key) throw new Error(`${mode} requires RNL_PANEL_KEY, --key-env, or a panel URL containing #k=`);
 
@@ -970,7 +1409,7 @@ function runExecOrPull(mode, argv) {
   env.RNL_PANEL_KEY = conn.key;
   const r = spawnSync(viewer.exe, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env });
   if (r.error) return fail("spawn", r.error.message);
-  if (r.stdout && r.stdout.length) process.stdout.write(r.stdout);
+  if (r.stdout && r.stdout.length) process.stdout.write(panelOutput(r.stdout, conn.key));
   if (r.stderr && r.stderr.length) process.stderr.write(r.stderr);
   return typeof r.status === "number" ? r.status : 1;
 }
@@ -986,6 +1425,16 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   try {
+    if (argv.some(a => /^--(?:key|token)(?:=|$)/.test(a))) throw new Error("Use RNL_PANEL_KEY or RNL_CONTROL_TOKEN instead of argv credentials");
+    if (rest.includes("--session-file") && !rest[rest.indexOf("--session-file") + 1]) throw new Error("--session-file requires a path");
+    if (cmd === "session") return await runSession(rest);
+    if (cmd === "review" || cmd === "sync") {
+      const opts = sessionOptions(cmd, rest);
+      const session = discover(opts);
+      if (session.kind === "panel") requirePanel(session);
+      printJson(await (cmd === "review" ? review : sync)(session, opts), session);
+      return 0;
+    }
     if (cmd === "which") {
       const opts = { install: false, tag: null };
       for (let i = 0; i < rest.length; i++) {
@@ -1008,10 +1457,11 @@ export async function main(argv = process.argv.slice(2)) {
       return res.ok ? 0 : 1;
     }
     if (cmd === "push") return await runPush(rest);
-    if (cmd === "exec" || cmd === "pull") return runExecOrPull(cmd, rest);
+    if (cmd === "exec" || cmd === "pull") return await runExecOrPull(cmd, rest);
     return fail("usage", `Unknown command: ${cmd}. Run with --help for usage.`, 2);
   } catch (err) {
-    return fail("error", err && err.message ? err.message : String(err), 2);
+    if (err.sessionCode) return fail(err.sessionCode, err.message);
+    return fail("error", publicText(err?.message ?? err), 2);
   }
 }
 
