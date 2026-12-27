@@ -665,13 +665,14 @@ function protectSources(output, entry, sources) {
   for (const source of sources) {
     if (typeof source !== "string" || !source) continue;
     const file = nativePath(source);
-    if (path.isAbsolute(file) || root) {
-      protect(output, [path.isAbsolute(file) ? file : path.resolve(root, file)]);
+    if (path.isAbsolute(file)) {
+      protect(output, [file]);
     } else {
-      // Viewer paths can be relative to an unknown document directory, never assume the caller's cwd.
+      if (root) protect(output, [path.resolve(root, file)]);
+      // A panel sync can change directories without rewriting the original session entry.
       const suffix = path.normalize(file).replace(/^(\.\.[\\/])+/, "");
       if (canonical(output).endsWith(path.sep + (process.platform === "win32" ? suffix.toLowerCase() : suffix))) {
-        throw new Error("Output could overwrite a source file with an unknown base directory");
+        throw new Error("Output could overwrite a relative source file");
       }
     }
   }
@@ -909,7 +910,7 @@ async function review(session, opts) {
     const { pendingCount, path: output, bytes } = panelCall(session, flags, opts.timeout);
     pulled = { pendingCount, path: output, bytes };
   }
-  const state = kind === "control" && opts.jsonOut
+  let state = kind === "control" && opts.jsonOut
     ? (await reviewRequest(session, { state: true }, opts.timeout)).result : null;
   let bundle;
   for (;;) {
@@ -937,6 +938,9 @@ async function review(session, opts) {
     returned: bundle.comments.length, ...(pulled ? { pulled } : {}) };
   const result = { ...meta, ...bundle };
   if (!opts.jsonOut) return result;
+  if (kind === "panel" && !bundle.revision?.sources?.length) {
+    state = panelCall(session, ["--panel-exec", "state"], opts.timeout).result;
+  }
   const out = path.resolve(nativePath(opts.jsonOut));
   const entry = state?.file?.path;
   protectSources(out, entry && path.isAbsolute(nativePath(entry)) ? entry : session.entry, [
@@ -1324,6 +1328,17 @@ async function runPush(argv) {
   });
 }
 
+// Redact credentials in decoded values, never in JSON syntax or arbitrary RNL key assignments.
+function panelOutput(stdout, key) {
+  const text = stdout.toString("utf8");
+  let data;
+  try { data = JSON.parse(text); }
+  catch { return redactPanelLine(text.replaceAll(key, "[redacted]")); }
+  return JSON.stringify(data, (_, value) => typeof value === "string"
+    ? value.replaceAll("#k=" + key, "[redacted]").replaceAll("key=" + key, "[redacted]").replaceAll(key, "[redacted]")
+    : value) + "\n";
+}
+
 async function runExecOrPull(mode, argv) {
   const isExec = mode === "exec";
   const opts = {
@@ -1394,7 +1409,7 @@ async function runExecOrPull(mode, argv) {
   env.RNL_PANEL_KEY = conn.key;
   const r = spawnSync(viewer.exe, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env });
   if (r.error) return fail("spawn", r.error.message);
-  if (r.stdout && r.stdout.length) process.stdout.write(redactPanelLine(publicText(r.stdout, conn)));
+  if (r.stdout && r.stdout.length) process.stdout.write(panelOutput(r.stdout, conn.key));
   if (r.stderr && r.stderr.length) process.stderr.write(r.stderr);
   return typeof r.status === "number" ? r.status : 1;
 }

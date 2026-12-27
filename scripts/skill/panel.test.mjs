@@ -294,8 +294,9 @@ function folder(t) {
   return dir;
 }
 
-async function cli(args, env = {}, prefix = [SCRIPT]) {
+async function cli(args, env = {}, prefix = [SCRIPT], cwd) {
   const child = spawn(process.execPath, [...prefix, ...args], {
+    cwd,
     env: { ...process.env, RNL_VIEWER_SESSION: "", RNL_PANEL_URL: "", RNL_CONTROL_TOKEN: secret, ...env },
     windowsHide: true,
   });
@@ -409,10 +410,11 @@ const panelStub = [
     const replies = JSON.parse(process.env.REPLIES);
     child.spawnSync = (_, args, opts) => {
       if (args.includes("--version") || args.includes("-NoProfile")) return { status: 0, stdout: "0.7.1" };
-      const [op, response] = replies.shift();
+      const [op, response, command] = replies.shift();
+      if (command && !args.includes(command)) throw Error("unexpected panel command");
       if (!args.includes(op) || opts.env.RNL_PANEL_KEY !== process.env.TEST_KEY || args.includes(process.env.TEST_KEY)) throw Error("bad panel invocation");
       if (op === "--panel-push" && !args.includes("--no-browser")) throw Error("expected --no-browser");
-      if (op === "--panel-pull" && !args.includes("--out")) throw Error("expected --out");
+      if (op === "--panel-pull" && !response.files && !args.includes("--out")) throw Error("expected --out");
       const text = JSON.stringify(response);
       return { status: response.ok ? 0 : 1, stdout: opts.encoding ? text : Buffer.from(text) };
     };
@@ -424,6 +426,51 @@ const panelStub = [
     if (replies.length) throw Error("unused responses");
   `, SCRIPT,
 ];
+
+function panelCli(args, replies, cwd) {
+  return cli(args, { REPLIES: JSON.stringify(replies), TEST_KEY: secret, RNL_VIEWER: process.execPath }, panelStub, cwd);
+}
+
+test("panel review protects the current sources after sync and without revision data", async t => {
+  const a = folder(t), b = folder(t);
+  const sessionFile = path.join(a, "session.json"), legacy = path.join(a, "old.url");
+  const header = "http://127.0.0.1:5001/?shell=panel#k=" + secret + "\npanel: port=5001 key=" + secret + "\n";
+  fs.writeFileSync(legacy, header);
+  for (const dir of [a, b]) fs.writeFileSync(path.join(dir, "top.sp"), "original");
+  createPushHeaderFilter({ sessionFile, entry: path.join(a, "top.sp"), writeStdout() {}, onAbort: assert.fail }).push(header);
+  const sync = await panelCli(["sync", "--session-file", sessionFile, "top.sp"], [
+    ["--panel-push", { ok: true, result: { reloaded: true, rev: 2, entry: path.join(b, "top.sp") } }],
+  ], b);
+  assert.ok(sync.reloaded);
+  const review = ["review", "--json-out", "top.sp"];
+  const page = { offset: 0, total: 1, comments: [{}], revision: { sources: [{ path: "top.sp" }] } };
+  const denied = await panelCli([...review, "--session-file", sessionFile], [
+    ["--panel-exec", { ok: true, result: page }, "list-comments"],
+  ], b);
+  assert.match(denied.error, /overwrite/);
+  const empty = ["--panel-exec", { ok: true, result: { offset: 0, total: 0, comments: [] } }, "list-comments"];
+  const state = ["--panel-exec", { ok: true, result: { file: { path: "top.sp" }, files: ["top.sp", "leaf.inc"] } }, "state"];
+  for (const file of ["top.sp", "leaf.inc"]) {
+    const result = await panelCli(["review", "--url-file", legacy, "--no-context", "--json-out", file], [empty, state], b);
+    assert.match(result.error, /overwrite/);
+  }
+  assert.equal(fs.readFileSync(path.join(b, "top.sp"), "utf8"), "original");
+});
+
+test("panel exec and pull redact only the active credential in JSON string values", async t => {
+  const file = path.join(folder(t), "session.url");
+  fs.writeFileSync(file, "panel: port=5001 key=" + secret);
+  const text = '* @RNL { key="value" } key=ordinary';
+  const row = { text, message: text + " #k=" + secret + " key=" + secret + " " + secret };
+  for (const op of ["exec", "pull"]) {
+    const args = op === "exec" ? ["exec", "list-comments"] : ["pull"];
+    const result = await panelCli([...args, "--url-file", file], [
+      ["--panel-" + op, { ok: true, files: [row] }],
+    ]);
+    assert.equal(result.files[0].text, text);
+    assert.ok(result.files[0].message.startsWith(text));
+  }
+});
 
 test("legacy and JSON panel discovery, pull before review, bounded sync retries", async t => {
   const dir = folder(t);
@@ -442,9 +489,7 @@ test("legacy and JSON panel discovery, pull before review, bounded sync retries"
     assert.equal(bad.ok, false);
     assert.equal(fs.readFileSync(legacy, "utf8"), header);
   }
-  const run = (args, replies) => cli([...args, "--session-file", file], {
-    REPLIES: JSON.stringify(replies), TEST_KEY: secret, RNL_VIEWER: process.execPath,
-  }, panelStub);
+  const run = (args, replies) => panelCli([...args, "--session-file", file], replies);
   const pull = ["--panel-pull", { ok: true, pendingCount: 1 }];
   const page = ["--panel-exec", { ok: true, result: { offset: 0, total: 0, comments: [] } }];
   assert.equal((await run(["review"], [page])).returned, 0);
