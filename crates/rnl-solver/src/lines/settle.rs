@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 
 use num_traits::Zero;
 use rnl_runtime::geom::Orient;
-use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef, Position, ProblemWire, Sense};
+use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef, Position, ProblemWire, Sense, Slot};
 use rnl_runtime::solution::{Branch, RoutedWire, WirePoint};
 
 use crate::budget::Step as BudgetStep;
@@ -2145,7 +2145,17 @@ fn hanging(
         let (host, rule) = match rule {
             Some(r) => r,
             None => {
-                let Some(h) = nearest(k) else { continue };
+                // On a free axis the tree put the text beside its owner. A closer
+                // leaf (even a point without a symbol) need not move with it.
+                let owner = s.anchors.get(&k).and_then(|a| {
+                    let &[(object, None)] = a.from.as_slice() else { return None };
+                    (a.point
+                        && matches!(s.objects[object].role, Role::Element | Role::Pinned)
+                        && info.fact_axes != [true, true]
+                        && matches!(problem.objects[k].position, Position::Own { x: Slot::Free, y: Slot::Free }))
+                    .then_some(object)
+                });
+                let Some(h) = owner.or_else(|| nearest(k)) else { continue };
                 (h, Rule::Keep([&at[k][0] - &at[h][0], &at[k][1] - &at[h][1]]))
             }
         };
@@ -4313,6 +4323,48 @@ pub(super) mod tests {
         let (start, _) = tree.evaluate_rounds(cx, &arr, 0, &mut Work::default());
         let arrangement = (arr, s.tree.clone());
         (p, s, options, start, arrangement)
+    }
+
+    #[test]
+    fn device_text_keeps_its_tree_offset_past_a_closer_point() {
+        let cx = Cx::default();
+        let src = r#"* mirrored device with labels
+* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4"); }
+R1 a b 1k
+* @RNL {
+*   #R1 @ORIENT("MY");
+*   %near = (_, _);
+*   #R1 @TEXT("width", key="w", dy=-3);
+*   #R1 @TEXT("length", key="l", dx=2);
+*   #R1 @TEXT("both", key="both", dx=2, dy=-3);
+*   #R1 @TEXT("fixed", key="fixed") => @PLACE(x=5);
+* }
+.end
+"#;
+        let files = rnl_runtime::source::MemoryProvider::new().with("t.sp", src);
+        let doc = rnl_view::interpret("t.sp", None, &files, &rnl_runtime::Options::solver()).unwrap();
+        let p = &doc.problems[0];
+        let object = |name: &str| p.objects.iter().position(|o| o.label == name).expect(name);
+        let (device, near) = (object("#R1"), object("%near"));
+        let options = SolverOptions::without_time_limit();
+        let resolved = crate::resolve::resolve(cx, p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let tree = crate::tree::Tree::new(cx, p, &s, &options);
+        let arr = tree.first(cx, &mut Work::default());
+        let (mut start, _) = tree.evaluate_rounds(cx, &arr, 0, &mut Work::default());
+        let placed = &mut start.placed;
+        assert_eq!(placed.geometry.orient[device], Orient::MY);
+        let leaves = BTreeSet::from([device, near]);
+        for (name, host) in [("#R1::w", device), ("#R1::l", device), ("#R1::both", near), ("#R1::fixed", near)] {
+            let k = object(name);
+            // A symbol-less leaf can coincide with the text without owning it.
+            placed.origins[near] = placed.origins[k].clone();
+            let hung = hanging(p, &s, placed, &leaves);
+            let (_, via, rule) = hung[&host].iter().find(|(j, _, _)| *j == k).expect(name);
+            assert_eq!(*via, host, "{name}");
+            let delta = [0, 1].map(|a| &placed.origins[k][a] - &placed.origins[host][a]);
+            assert_eq!(hung_offset(&s, k, *via, rule, &placed.geometry.orient), Some(delta), "{name}");
+        }
     }
 
     #[test]
