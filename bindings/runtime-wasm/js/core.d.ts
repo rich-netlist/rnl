@@ -578,7 +578,19 @@ export interface CommentCandidate {
   distance: number | null;
   evidence: string;
 }
+export interface CommentSummaryOptions extends CommentFilter {
+  /** Include the projected marks and their reconstructed RNL statements. */
+  with_marks?: boolean;
+  /** Include document hashes and bounded source context for the reported objects. */
+  with_context?: boolean;
+}
 export interface CommentSummary {
+  revision?: {
+    /** SHA-256 of successive UTF-8 path and text fields, each prefixed by its big-endian u64 byte length. */
+    document_sha256: string;
+    sources: Array<{ file_index: number; path: string; name: string; sha256: string }>;
+    comment_files: string[];
+  };
   level: string;
   host: number;
   comments: Array<{
@@ -605,6 +617,24 @@ export interface CommentSummary {
     mark_count: number;
     point_count: number;
     length: number;
+    marks?: Array<{
+      kind: "TEXT" | "LINE" | "RECTANGLE" | "CIRCLE" | "ELLIPSE" | "ARC" | "BEZIER";
+      points: [number, number][];
+      scene_points: [number, number][] | null;
+      text: string | null;
+      params: Record<string, string | number | boolean | unknown[]>;
+      statement: string;
+    }>;
+    context?: {
+      objects: Array<{
+        ref: string;
+        kind: string;
+        bounds: [number, number, number, number] | null;
+        at: [number, number] | null;
+        /** Inclusive 1-based range. Text is limited to 16 lines and 1024 UTF-8 bytes. */
+        source?: { file: string; file_index: number; first_line: number; last_line: number; text: string; truncated?: true };
+      }>;
+    };
     explicit_anchor: CommentCandidate | null;
     intersects: CommentCandidate[];
     encloses: CommentCandidate[];
@@ -775,7 +805,7 @@ export interface Core {
    * request is not one (RNL8603).
    */
   editComments(request: EditCommentsRequest | string): Commented;
-  commentSummary(request: Request, filter?: CommentFilter): CommentSummary[];
+  commentSummary(request: Request, options?: CommentSummaryOptions): CommentSummary[];
   commentSvg(request: Request, options?: CommentPicture): CommentSvg[];
   /**
    * The text of a new comment file for the netlist `source`, a path from the comment file: a title,
@@ -806,7 +836,7 @@ export interface Core {
   respond(
     request:
       | Request
-      | (Request & { comment_summary: CommentFilter } | Request & { comment_svg: CommentPicture })
+      | (Request & { comment_summary: CommentSummaryOptions } | Request & { comment_svg: CommentPicture })
       | (Request & { prepare_save: true })
       | WriteRequest
       | ReplaceRecordsRequest
@@ -873,7 +903,7 @@ export function loadCore(wasm: string | URL | Response | BufferSource | WebAssem
 /** A request as the JSON text the core reads. */
 export function requestText(
   request:
-    | (Request & { comment_summary: CommentFilter } | Request & { comment_svg: CommentPicture })
+    | (Request & { comment_summary: CommentSummaryOptions } | Request & { comment_svg: CommentPicture })
     | Request
     | WriteRequest
     | ReplaceRecordsRequest

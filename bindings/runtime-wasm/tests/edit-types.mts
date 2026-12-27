@@ -110,7 +110,10 @@ export async function commentInWorker(core: Core): Promise<Commented> {
   core.commentFile("amp.sp", "spice");
   const worker = startCore();
   try {
-    await worker.commentSummary(input, { source: "review.sp" });
+    const [review] = await worker.commentSummary(input, { source: "review.sp", with_marks: true, with_context: true });
+    review.revision?.sources.map(file => file.sha256);
+    review.comments[0].marks?.map(mark => mark.scene_points);
+    review.comments[0].context?.objects.map(object => object.source?.first_line);
     await worker.commentSvg(input, { id: "x", crop: "context", dark: true });
     await worker.commentFile("amp.sp", "spectre");
     return await worker.editComments(comment);

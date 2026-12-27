@@ -58,3 +58,23 @@ test("inspection overlays match native CLI export and keep default SVG bytes", a
     }
   } finally { await rm(dir, {recursive: true, force: true}); }
 });
+
+test("the CLI and WASM report identical review bundles", async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'rnl-review-'));
+  try {
+    const entry = join(dir, 'review.sp').replaceAll('\\', '/');
+    const source = `* review
+R1 a b 1k
+* @RNL { #R1 @PLACE(10,20) }
+* @RNL(type="comment", id="sample", anchor="#R1:1") { @LINE {(0,0) (4,2)} }
+.end
+`;
+    await writeFile(entry, source);
+    const rnl = process.env.RNL_BIN || resolve(here, '../../../target/debug', process.platform === 'win32' ? 'rnl.exe' : 'rnl');
+    const file = join(dir, 'bundle.json');
+    const stdout = execFileSync(rnl, ['comments', entry, '--summary', '--with-marks', '--with-context', '--json-out', file]);
+    assert.equal(stdout.length, 0);
+    const bundle = core.commentSummary({entry, files: {[entry]: source}}, {with_marks: true, with_context: true});
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), bundle);
+  } finally { await rm(dir, {recursive: true, force: true}); }
+});

@@ -1,8 +1,10 @@
 //! Opt-in inspection of comment marks. All public coordinates are in scene units, y up.
+mod bundle;
 mod drawing;
 mod geometry;
 mod marks;
 mod spatial;
+pub use bundle::{summary_with, SummaryOptions};
 pub use drawing::{svg, svg_with, ReviewDrawOptions};
 pub(crate) use geometry::bounds;
 pub use spatial::summary;

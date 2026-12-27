@@ -161,6 +161,9 @@ fn head(c: &Comment, reply: bool, answered_found: bool) -> String {
 pub fn print_summary(rows: &[serde_json::Value]) {
     for row in rows {
         println!("{} (host {})", row["level"].as_str().unwrap_or_default(), row["host"]);
+        if let Some(hash) = row["revision"]["document_sha256"].as_str() {
+            println!("  revision {hash}");
+        }
         for c in row["comments"].as_array().into_iter().flatten() {
             let text = |name: &str| c[name].as_str().unwrap_or_default();
             let count = |field: &str, noun: &str| {
@@ -195,6 +198,17 @@ pub fn print_summary(rows: &[serde_json::Value]) {
                         m["evidence"].as_str().unwrap_or_default()
                     );
                 }
+            }
+            for mark in c["marks"].as_array().into_iter().flatten() {
+                println!("    {}", mark["statement"].as_str().unwrap_or_default());
+            }
+            for object in c["context"]["objects"].as_array().into_iter().flatten() {
+                let source = &object["source"];
+                let location = source["file"]
+                    .as_str()
+                    .map(|file| format!(" {file}:{}-{}", source["first_line"], source["last_line"]))
+                    .unwrap_or_default();
+                println!("    {} at {}{location}", object["ref"].as_str().unwrap_or_default(), object["at"]);
             }
             if c["truncated"] == true {
                 println!("    (more candidates omitted)");

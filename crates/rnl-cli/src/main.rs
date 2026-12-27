@@ -184,6 +184,9 @@ replace-records options (FILE may have RNL records already; -o DIR or --in-place
   read: the netlist is read again with them, and an error in their lines refuses
 comments options:
   --summary           show counts, bounds and nearby objects instead of point arrays
+  --with-marks        add mark statements, offsets and scene points to --summary
+  --with-context      add revision hashes, object geometry and source excerpts to --summary
+  --json-out FILE     write JSON to FILE instead of stdout (implies --json)
   --id ID             select one comment; --source FILE and --host N disambiguate records and levels
   --layer NAME        select one comment layer
   --level TITLE       only the level with this title: a subcircuit name, or the file name
@@ -218,6 +221,8 @@ knows no name for a comment file and writes only where it is told):
 struct ReviewArgs {
     filter: rnl_view::review::Filter,
     summary: bool,
+    details: rnl_view::review::SummaryOptions,
+    json_out: Option<PathBuf>,
     marks: bool,
     crop: bool,
     dark: bool,
@@ -434,6 +439,12 @@ fn parse_args() -> Result<Args, Said> {
         }
         match a.as_str() {
             "--summary" => review.summary = true,
+            "--with-marks" => review.details.with_marks = true,
+            "--with-context" => review.details.with_context = true,
+            "--json-out" => {
+                review.json_out = Some(it.next().ok_or_else(|| needs("--json-out needs a file"))?.into());
+                json = true;
+            }
             "--comments" => review.marks = true,
             "--comment-status" => {
                 use rnl_view::review::CommentStatus;
@@ -593,7 +604,7 @@ fn parse_args() -> Result<Args, Said> {
                 "comment",
                 "render",
             ],
-            "--summary" | "--id" => &["comments"],
+            "--summary" | "--id" | "--with-marks" | "--with-context" | "--json-out" => &["comments"],
             "--comments" | "--comment-status" | "--comment" | "--crop" | "--dark" => &["render"],
             "--layer" => &["comment", "comments", "render"],
             "--source" | "--host" => &["comments", "render"],
@@ -628,6 +639,9 @@ fn parse_args() -> Result<Args, Said> {
                 format!("{option} is not an option of {command}; accepted by {}", commands.join(", ")),
             ));
         }
+    }
+    if !review.summary && (review.details.with_marks || review.details.with_context) {
+        return Err(Said::new(codes::CLI_COMMAND_NEEDS_OPTION, "--with-marks and --with-context require --summary"));
     }
     if request && !manifests.is_empty() {
         return Err(Said::new(codes::CLI_OPTION_WRONG_COMMAND, "--request and --manifest cannot be used together"));
@@ -1085,6 +1099,16 @@ fn io(e: std::io::Error) -> Said {
     Said::new(codes::CLI_IO_ERROR_BARE, e.to_string())
 }
 
+fn comment_json(args: &Args, mut text: String) -> Result<(), Said> {
+    if let Some(output) = &args.review.json_out {
+        text.push('\n');
+        rnl_files::atomic::write_own(output, text.as_bytes()).map_err(io)
+    } else {
+        println!("{text}");
+        Ok(())
+    }
+}
+
 fn diagnostic_summary(
     r: &rnl_runtime::Interpretation,
     errors: usize,
@@ -1515,12 +1539,27 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 bind: None,
             };
             let mut doc = map_input_err(rnl_view::build(&input.entry, input.provider(), &options), &input)?;
+            if let Some(out) = args.review.json_out.as_ref().filter(|p| p.exists()) {
+                use rnl_runtime::source::{dirname, join};
+                let same = |p: &Path| same_file::is_same_file(out, p).unwrap_or(false);
+                let base = dirname(&input.entry);
+                let is_input = |path: &str| match input.manifest_provider() {
+                    Some(provider) => provider.physical_local_path(path).as_deref().is_some_and(same),
+                    None => same(Path::new(path)),
+                };
+                // A relative entry can leave includes outside its directory relative to the working directory.
+                let overlaps = is_input(&input.entry)
+                    || doc.files.iter().any(|f| is_input(&f.path) || is_input(&join(&base, &f.path)));
+                if overlaps || args.manifests.iter().any(|m| !rnl_net::is_http_url(m) && same(Path::new(m))) {
+                    return Err(needs("--json-out must not overwrite an input file"));
+                }
+            }
             if args.review.summary || args.review.marks || args.review.filter.host.is_some() {
                 let selected = rnl_view::review::select(&doc, &args.review.filter)?;
                 if args.review.summary {
-                    let rows = rnl_view::review::summary(&doc, &selected);
+                    let rows = rnl_view::review::summary_with(&doc, &selected, args.review.details);
                     if args.json {
-                        println!("{}", serde_json::to_string(&rows).unwrap());
+                        comment_json(args, serde_json::to_string(&rows).unwrap())?;
                     } else {
                         rnl_cli::comments::print_summary(&rows);
                     }
@@ -1540,7 +1579,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             let level = args.level.as_deref();
             if args.json {
                 let json = rnl_cli::comments::json(&doc, level)?;
-                println!("{}", serde_json::to_string_pretty(&json).unwrap());
+                comment_json(args, serde_json::to_string_pretty(&json).unwrap())?;
             } else {
                 for line in rnl_cli::comments::lines(&doc, level)? {
                     println!("{line}");

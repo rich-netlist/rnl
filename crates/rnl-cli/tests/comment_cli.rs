@@ -602,3 +602,94 @@ R2 b c 2k
         ["usage-overlays", "net-labels", "comment-marks", "current-overlays"].map(|name| svg.find(name).unwrap());
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
 }
+
+#[test]
+fn json_out_writes_the_same_comments_with_or_without_summary() {
+    let d = dir("review-bundle");
+    let source = r##"* review
+R1 a b 1k
+* @RNL { #R1 @PLACE(10, 20) }
+* @RNL(type="comment", id="sample", text="Check Ω", anchor="#R1") { @LINE {(0,0) (4,2)} }
+.end
+"##;
+    std::fs::write(d.join("top.sp"), source).unwrap();
+    for flags in [&[][..], &["--summary"], &["--summary", "--with-marks", "--with-context"]] {
+        let args = [&["comments", "top.sp"][..], flags].concat();
+        let (code, expected, err) = rnl(&d, &[&args[..], &["--json"]].concat());
+        assert_eq!(code, 0, "{err}");
+        for output in [&["--json-out", "review.json"][..], &["--json", "--json-out", "review.json"]] {
+            let (code, stdout, err) = rnl(&d, &[&args[..], output].concat());
+            assert_eq!(code, 0, "{err}");
+            assert!(stdout.is_empty());
+            let bytes = std::fs::read(d.join("review.json")).unwrap();
+            assert_eq!(bytes, expected.as_bytes());
+            assert!(!bytes.contains(&b'\r') && bytes.ends_with(b"\n"));
+            let rows: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let c = &rows[0]["comments"][0];
+            assert_eq!(c["text"], "Check Ω");
+            if flags.contains(&"--with-marks") {
+                assert_eq!(c["marks"][0]["scene_points"][1], serde_json::json!([14., 22.]));
+                assert_eq!(c["context"]["objects"][0]["source"]["text"], "R1 a b 1k");
+                assert_eq!(rows[0]["revision"]["comment_files"], serde_json::json!(["top.sp"]));
+            }
+        }
+    }
+    let (code, text, err) = rnl(&d, &["comments", "top.sp", "--summary", "--with-context", "--with-marks"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(text.contains("@LINE") && text.contains("top.sp:2-2") && text.contains("revision "), "{text}");
+    for option in ["--with-marks", "--with-context"] {
+        let (code, _, err) = rnl(&d, &["comments", "top.sp", option]);
+        assert_eq!(code, 2);
+        assert!(err.contains("RNL8036") && err.contains("--summary"), "{err}");
+    }
+    for args in [
+        &["view", "top.sp", "--json-out", "bad.json"][..],
+        &["comments", "top.sp", "--json-out"],
+        &["comments", "top.sp", "--json-out", "top.sp"],
+    ] {
+        let (code, _, err) = rnl(&d, args);
+        assert_eq!(code, 2, "{args:?} {err}");
+        assert!(err.contains("--json-out"), "{err}");
+    }
+    assert_eq!(std::fs::read_to_string(d.join("top.sp")).unwrap(), source);
+    assert!(!d.join("bad.json").exists());
+}
+
+#[test]
+fn json_out_cannot_replace_an_include_outside_the_entry_directory() {
+    let d = dir("review-outside");
+    std::fs::create_dir(d.join("notes")).unwrap();
+    let source = "* circuit\nR1 a b 1k\n.end\n";
+    std::fs::write(d.join("top.sp"), source).unwrap();
+    std::fs::write(d.join("notes/review.sp"), "* review\n.include ../top.sp\n.end\n").unwrap();
+    let (code, _, err) = rnl(&d, &["comments", "notes/review.sp", "--summary", "--json-out", "top.sp"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--json-out must not overwrite an input file"), "{err}");
+    assert_eq!(std::fs::read_to_string(d.join("top.sp")).unwrap(), source);
+}
+
+#[test]
+fn review_context_locates_a_numbered_terminal_on_a_standard_symbol() {
+    let d = dir("review-standard-pin");
+    std::fs::write(
+        d.join("top.sp"),
+        r##"* circuit
+* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }
+R1 a b 1k
+* @RNL { #R1 @PLACE(10,20) }
+* @RNL(type="comment",id="pin001",anchor="#R1:1",text="pin") {}
+.end
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = rnl(&d, &["comments", "top.sp", "--summary", "--with-context", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let levels: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let row = &levels[0]["comments"][0];
+    assert_eq!(row["explicit_anchor"]["kind"], "terminal");
+    let pin = &row["context"]["objects"][0];
+    assert_eq!(pin["ref"], "#R1:1");
+    assert_eq!(pin["kind"], "pin");
+    assert_eq!(pin["at"], serde_json::json!([10., 22.]));
+    assert_eq!(pin["source"]["text"], "R1 a b 1k");
+}
