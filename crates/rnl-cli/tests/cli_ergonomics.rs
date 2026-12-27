@@ -90,6 +90,67 @@ fn solver_opt_quotes_bare_strings_and_merges_literals() {
 }
 
 #[test]
+fn solver_limits_are_checked_after_all_flags_in_each_command() {
+    let d = dir("solver-limits");
+    std::fs::write(d.join("top.sp"), "* limits\nR1 a b 1k\n.end\n").unwrap();
+    for command in [&["problem", "top.sp"][..], &["solve", "top.sp", "-o", "out"], &["preview", "top.sp"]] {
+        for flags in [
+            &["--solver-opt", "limit=work", "--solver-opt", "work=1000"][..],
+            &["--solver-opt", "work=1000", "--solver-opt", "limit=work"],
+            &["--solver-config", r#"limit="work""#, "--solver-config", "work=1000"],
+            &["--solver-opt", "seconds=10", "--solver-opt", "work=1000", "--solver-opt", "limit=work"],
+            &["--solver-opt", "limit=work", "--solver-options", "time_limit=none", "--solver-config", "work=1000"],
+        ] {
+            let args = [command, flags].concat();
+            let (code, _, err) = rnl(&d, &args);
+            assert_eq!(code, 0, "{args:?}: {err}");
+        }
+        for (flags, message) in [
+            (&["--solver-opt", "limit=work"][..], r#"limit="work" requires work=COUNT"#),
+            (
+                &["--solver-opt", "seconds=10", "--solver-opt", "work=1000"],
+                "give limit when both seconds and work are supplied",
+            ),
+            (&["--solver-opt", "work=[", "--solver-config", "work=1000"], "expected a value"),
+            (&["--solver-options", "grid=1;grid=2"], "the option `grid` is given twice"),
+        ] {
+            let args = [command, flags].concat();
+            let (code, _, err) = rnl(&d, &args);
+            assert_eq!(code, 2, "{args:?}: {err}");
+            assert!(err.contains(&format!("RNL8031 cli-solver-options-invalid: --solver-options: {message}")), "{err}");
+        }
+    }
+}
+
+#[test]
+fn solver_flags_keep_the_last_value_and_the_legacy_warning() {
+    let d = dir("solver-overrides");
+    std::fs::write(d.join("top.sp"), "* limits\nR1 a b 1k\n.end\n").unwrap();
+    for alias in [r#"limit="work""#, "run=work:42"] {
+        let (code, out, err) = rnl(
+            &d,
+            &[
+                "problem",
+                "top.sp",
+                "--solver-input",
+                "--solver-options",
+                alias,
+                "--solver-config",
+                "work=700",
+                "--solver-opt",
+                "work=1000",
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        let input = rnl_solver_io::decode_input(&rnl_solver_io::parse_json(out.as_bytes()).unwrap()).unwrap();
+        let level = &input.levels[0];
+        let (options, warnings, _) = level.options.for_problem(&level.problem);
+        assert_eq!(options.run_limit, Some(rnl_solver::RunLimit::Work(1000)));
+        assert!(warnings.iter().any(|w| w.contains("--solver-options is deprecated")));
+    }
+}
+
+#[test]
 fn solve_with_comments_copies_only_confirmed_sibling_comment_files() {
     let d = dir("with-comments");
     std::fs::write(

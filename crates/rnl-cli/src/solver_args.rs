@@ -2,6 +2,7 @@
 //! and `preview`, their part of the usage, and the options only they take. `--level`, `-o` and
 //! `--encoding` are shared with other commands and stay with them.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -287,13 +288,22 @@ fn format_solver_opt(pair: &str) -> Result<String, Said> {
 
 fn configured(args: &Args) -> Result<SolverOptions, Said> {
     let mut options = SolverOptions::default();
+    let mut merged = BTreeMap::new();
     for (legacy, text) in &args.solver.configs {
-        let named_syntax = rnl_solve::solve::named_syntax(text);
-        options = if *legacy && !named_syntax { options.with_legacy_config(text) } else { options.with_config(text) }
-            .map_err(solver_options)?;
+        let settings = if *legacy && !rnl_solve::solve::named_syntax(text) {
+            // Keep the old syntax checks and option fields, but isolate them from partial named settings.
+            options = options.with_legacy_config(text).map_err(solver_options)?;
+            std::mem::take(&mut options.settings.overrides)
+        } else {
+            rnl_runtime::solver_settings::parse_overrides(text).map_err(|e| solver_options(e.message))?
+        };
+        merged.extend(settings.into_iter().map(|s| (s.key.clone(), s)));
         options.settings.legacy_alias |= *legacy;
     }
-    Ok(options)
+    // Validate the merged overrides without adding any more settings. A limit and its count may
+    // come from different flags, in either order.
+    options.settings.overrides = merged.into_values().collect();
+    options.with_config("").map_err(solver_options)
 }
 
 pub(crate) fn problem(args: &Args, input: &OpenedInput<'_>) -> Result<ExitCode, Said> {
