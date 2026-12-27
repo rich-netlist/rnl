@@ -315,8 +315,9 @@ async function bridge(t, handle) {
     assert.equal(req.headers.authorization, "Bearer " + secret);
     let text = "";
     for await (const chunk of req) text += chunk;
-    const data = handle(req.url, text ? JSON.parse(text) : null);
-    res.writeHead(data.pending ? 202 : 200, { "Content-Type": "application/json" });
+    const data = await handle(req.url, text ? JSON.parse(text) : null);
+    if (!data) return req.socket.destroy();
+    res.writeHead(data.pending ? 202 : data.reason === "too-fast" ? 429 : 200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(data));
   });
   server.listen(0, "127.0.0.1");
@@ -328,11 +329,17 @@ async function bridge(t, handle) {
 test("private session save, discovery, health, control exec polling and reload", async t => {
   const file = path.join(folder(t), "session.json");
   const calls = [];
-  const url = await bridge(t, (route, body) => {
+  let polls = 0;
+  const url = await bridge(t, async (route, body) => {
     if (route === "/control/health") return { ok: true, ready: true };
-    if (route === "/control/result?id=7") return { ok: true, result: "done" };
+    if (route === "/control/result?id=7") {
+      polls++;
+      return { ok: true, result: "done" };
+    }
     calls.push(body);
-    if (body.state) return { ok: true, result: { file: { path: "one.sp" }, circuit: "demo" } };
+    if (body.state) return { ok: true, result: { file: { path: path.resolve("one.sp") }, circuit: "demo" } };
+    if (body.command === "set-setting") return { ok: true, result: body.args };
+    await new Promise(resolve => setTimeout(resolve, 200));
     if (body.command === "reload") return { ok: true };
     return { pending: true, id: 7 };
   });
@@ -343,7 +350,11 @@ test("private session save, discovery, health, control exec polling and reload",
   assert.equal((await cli(["exec", "list-comments", "--arg", "withMarks=true", "--arg", "withContext=false"], env)).result, "done");
   assert.deepEqual(calls[0].args, { withMarks: true, withContext: false });
   assert.equal((await cli(["sync", "one.sp"], env)).reloaded, true);
-  assert.equal(calls.at(-1).command, "reload");
+  assert.deepEqual(calls.slice(-3), [{ state: true }, { command: "reload" }, { state: true }]);
+  assert.equal(polls, 1);
+  const setting = await cli(["exec", "set-setting", "--arg", "key=auto-include", "--arg", "value=false"], env);
+  assert.deepEqual(setting.result, { key: "auto-include", value: false });
+  assert.equal((await cli(["--token=" + secret])).ok, false);
   assert.equal((await cli(["sync", "two.sp"], env)).code, "stale");
   assert.equal((await cli(["session", "status", "--control-url", url, "--token-env", "TEST_TOKEN"], { TEST_TOKEN: secret })).ready, true);
   for (const args of [["--token", secret], ["--token=" + secret], ["--key", secret], ["--control-url", "http://example.org:8888"]]) {
@@ -356,7 +367,8 @@ test("review joins stable pages and protects inputs on export", async t => {
   const [session, source, out] = ["session", "one.sp", "bundle.json"].map(f => path.join(dir, f));
   fs.writeFileSync(source, "original");
   let stale = null, empty = false;
-  const url = await bridge(t, (_, { command, args }) => {
+  const url = await bridge(t, (_, { state, command, args }) => {
+    if (state) return { ok: true, result: { file: { path: "top.sp" } } };
     assert.equal(command, "list-comments");
     const offset = args.offset;
     return { ok: true, result: {
@@ -449,10 +461,90 @@ test("legacy and JSON panel discovery, pull before review, bounded sync retries"
   const sync = replies => run(["sync", "one.sp", "--retry-delay", "0"], replies);
   const receipt = await sync([push({ ok: false, reason: "busy" }), push({ ok: true, result: { reloaded: true, rev: 3, persisted: false } })]);
   assert.deepEqual([receipt.attempts, receipt.rev, receipt.persisted], [2, 3, false]);
+  const echo = ["--panel-exec", { ok: true, result: "http://localhost:5001/#k=" + secret }];
+  assert.equal((await run(["exec", "state"], [echo])).ok, true);
   for (const reason of ["pending-comments", "stale", "port-in-use", "not-found"]) {
     assert.equal((await sync([push({ ok: false, reason })])).code, reason);
   }
   assert.equal((await sync([push({ ok: true, result: {} })])).code, "protocol");
   const timeout = push({ ok: false, code: "timeout" });
   assert.equal((await sync([timeout, timeout, timeout])).code, "timeout");
+});
+
+test("review protects relative sources across directories, including empty and context-free reviews", async t => {
+  const dir = folder(t);
+  const top = path.join(dir, "top.sp");
+  const dep = path.join(dir, "leaf.inc");
+  const report = path.join(dir, "report.json");
+  for (const file of [top, dep]) fs.writeFileSync(file, "original");
+  let entry = "top.sp";
+  const url = await bridge(t, (_, body) => {
+    if (body.state) return { ok: true, result: { file: { path: entry }, files: [entry, "leaf.inc"] } };
+    const revision = { sources: [{ path: "child.sp" }], comment_files: ["top.comment.rnl"] };
+    return { ok: true, result: { total: 0, offset: 0, comments: [], ...(body.args.withContext ? { revision } : {}) } };
+  });
+  const review = (file, ...extra) => cli(["review", "--control-url", url, "--json-out", file, ...extra]);
+  for (const file of [top, dep]) {
+    assert.equal((await review(file, "--no-context")).ok, false);
+    assert.equal(fs.readFileSync(file, "utf8"), "original");
+  }
+  for (const name of ["child.sp", "top.comment.rnl"]) assert.equal((await review(path.join(dir, name))).ok, false);
+  entry = process.platform === "win32" ? "/" + top.replaceAll("\\", "/") : top;
+  assert.equal((await review(top)).ok, false);
+  assert.equal((await review(dep)).ok, false);
+  assert.equal((await review(report)).ok, true);
+  assert.equal((await review(report)).ok, true);
+});
+
+test("control sync verifies the file identity and the circuit after reload", async t => {
+  let reloads = 0;
+  const url = await bridge(t, (_, body) => {
+    if (!body.state) {
+      reloads++;
+      return { ok: true, result: null };
+    }
+    const file = { path: "top.sp" };
+    return { ok: true, result: reloads === 1 ? { file: null } : { file, circuit: reloads > 2 ? "new" : "old" } };
+  });
+  const sync = (...args) => cli(["sync", "--control-url", url, ...args]);
+  assert.equal((await sync("top.sp")).code, "stale");
+  assert.equal(reloads, 0);
+  assert.equal((await sync()).code, "failed");
+  reloads = 2; // Simulate reopening the document before the next refresh.
+  assert.equal((await sync()).circuit, "new");
+});
+
+test("sync does not retry a broken control connection", async t => {
+  let calls = 0;
+  const url = await bridge(t, () => { calls++; return null; });
+  assert.equal((await cli(["sync", "--control-url", url, "--retry-delay", "0"])).code, "connection");
+  assert.equal(calls, 1);
+});
+
+test("review retries the same rate-limited page without duplicating comments", async t => {
+  let limited = false;
+  const url = await bridge(t, (_, { args: { offset } }) => {
+    if (offset === 10 && !limited) {
+      limited = true;
+      return { ok: false, reason: "too-fast" };
+    }
+    return { ok: true, result: { level: "top", host: "spice", offset, total: 11, comments: [{ id: offset }] } };
+  });
+  const result = await cli(["review", "--control-url", url]);
+  assert.ok(limited);
+  assert.deepEqual(result.comments.map(c => c.id), Array.from({ length: 11 }, (_, i) => i));
+});
+
+test("a custom panel site cannot contain the session or URL file", async t => {
+  const site = folder(t);
+  const file = path.join(site, "nested", "private");
+  for (const flag of ["--session-file", "--url-file"]) {
+    const rejected = await cli(["push", SCRIPT, "--site", site, flag, file]);
+    assert.match(rejected.error, /outside --site/);
+    assert.equal(fs.existsSync(file), false);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "panel: port=5001 key=" + secret);
+    assert.match((await cli(["sync", SCRIPT, "--site", site, flag, file])).error, /outside --site/);
+    fs.unlinkSync(file);
+  }
 });

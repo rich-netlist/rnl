@@ -629,14 +629,52 @@ function atomicFile(file, data) {
   }
 }
 
+function nativePath(file) {
+  return process.platform === "win32" ? file.replace(/^\/([A-Za-z]:\/)/, "$1") : file;
+}
+
+function canonical(file) {
+  const name = path.resolve(nativePath(file));
+  let parent = name;
+  while (!existsSync(parent) && path.dirname(parent) !== parent) parent = path.dirname(parent);
+  const resolved = path.resolve(realpathSync(parent), path.relative(parent, name));
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 function samePath(a, b) {
-  const canonical = file => {
-    let name = path.resolve(file);
-    if (existsSync(name)) name = realpathSync(name);
-    else if (existsSync(path.dirname(name))) name = path.join(realpathSync(path.dirname(name)), path.basename(name));
-    return process.platform === "win32" ? name.toLowerCase() : name;
-  };
   return canonical(a) === canonical(b);
+}
+
+function checkSite(site, ...files) {
+  if (!site) return;
+  const root = canonical(site);
+  for (const file of files.filter(Boolean)) {
+    // The file can be a link now, but an atomic rename replaces the link itself.
+    const target = path.join(canonical(path.dirname(file)), path.basename(file));
+    for (const name of [target, canonical(file)]) {
+      const rel = path.relative(root, name);
+      if (!path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep)) {
+        throw new Error("Keep private session and URL files outside --site");
+      }
+    }
+  }
+}
+
+function protectSources(output, entry, sources) {
+  const root = entry && path.isAbsolute(nativePath(entry)) ? path.dirname(nativePath(entry)) : null;
+  for (const source of sources) {
+    if (typeof source !== "string" || !source) continue;
+    const file = nativePath(source);
+    if (path.isAbsolute(file) || root) {
+      protect(output, [path.isAbsolute(file) ? file : path.resolve(root, file)]);
+    } else {
+      // Viewer paths can be relative to an unknown document directory, never assume the caller's cwd.
+      const suffix = path.normalize(file).replace(/^(\.\.[\\/])+/, "");
+      if (canonical(output).endsWith(path.sep + (process.platform === "win32" ? suffix.toLowerCase() : suffix))) {
+        throw new Error("Output could overwrite a source file with an unknown base directory");
+      }
+    }
+  }
 }
 
 function protect(file, sources) {
@@ -677,7 +715,7 @@ function readSession(file) {
   try { data = JSON.parse(text); } catch { throw new Error("Invalid session JSON"); }
   if (data.version === 1 && data.kind === "control") {
     const session = controlSession(data.url, data.token);
-    if (session.port === data.port) return { ...session, file };
+    if (session.port === data.port) return { ...session, file, entry: data.entry };
   }
   if (data.version === 1 && data.kind === "panel" && typeof data.url === "string") {
     const { port, key } = extractPortAndKey(data.url);
@@ -719,7 +757,7 @@ function problem(code, message) {
 }
 
 // Use a direct IPv4 connection, even for localhost. Never follow redirects or use a proxy.
-async function controlRequest(session, body, timeout) {
+async function controlRequest(session, body, timeout = 120) {
   const signal = AbortSignal.timeout(timeout * 1000);
   let route = body ? "/control" : "/control/health";
   for (;;) {
@@ -746,7 +784,7 @@ async function controlRequest(session, body, timeout) {
     if (status === 202 && Number.isSafeInteger(data?.id) && data.id > 0) {
       route = "/control/result?id=" + data.id;
       body = null;
-      await delay(30);
+      await delay(150, undefined, { signal }).catch(() => { throw problem("timeout", "Control request timed out"); });
       continue;
     }
     if (status !== 200 || data?.ok !== true) {
@@ -762,13 +800,13 @@ function commandArgs(pairs) {
   const args = Object.create(null);
   for (let i = 0; i < flat.length; i += 2) {
     const pair = flat[i + 1], at = pair.indexOf("="), value = pair.slice(at + 1);
-    try { args[pair.slice(0, at)] = flat[i] === "--json" ? JSON.parse(value) : value; }
+    try { args[pair.slice(0, at)] = flat[i] === "--json" || value === "true" || value === "false" ? JSON.parse(value) : value; }
     catch { throw new Error("Invalid JSON argument"); }
   }
   return args;
 }
 
-function panelCall(session, args, timeout) {
+function panelCall(session, args, timeout = 60) {
   const viewer = locateViewer();
   if (!viewer.ok) throw problem("not-found", "No compatible viewer found");
   const run = spawnSync(viewer.exe, [...viewer.prefix, ...args, "--port", String(session.port), "--timeout", String(timeout)], {
@@ -809,7 +847,7 @@ function sessionOptions(cmd, argv) {
     if (value === "") throw new Error("Missing value for --" + name);
     opts[name.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = value;
   }
-  opts.timeout = integer(opts.timeout ?? 60, 1, 3600);
+  if (opts.timeout !== undefined) opts.timeout = integer(opts.timeout, 1, 3600);
   return opts;
 }
 
@@ -839,6 +877,17 @@ async function runSession([action, ...argv]) {
   return 0;
 }
 
+// A large review may need more pages than the bridge admits in one second.
+async function reviewRequest(session, body, timeout) {
+  for (let retry = 0; ; retry++) {
+    try { return await controlRequest(session, body, timeout); }
+    catch (error) {
+      if (error.sessionCode !== "too-fast" || retry >= 5) throw error;
+      await delay(250);
+    }
+  }
+}
+
 // Both transports return the same page. Advance by the actual count, since a
 // drawing-heavy page may hit the response budget well before the requested limit.
 async function review(session, opts) {
@@ -860,10 +909,12 @@ async function review(session, opts) {
     const { pendingCount, path: output, bytes } = panelCall(session, flags, opts.timeout);
     pulled = { pendingCount, path: output, bytes };
   }
+  const state = kind === "control" && opts.jsonOut
+    ? (await reviewRequest(session, { state: true }, opts.timeout)).result : null;
   let bundle;
   for (;;) {
     const command = "list-comments";
-    const reply = kind === "control" ? await controlRequest(session, { command, args }, opts.timeout)
+    const reply = kind === "control" ? await reviewRequest(session, { command, args }, opts.timeout)
       : panelCall(session, ["--panel-exec", command, ...Object.entries(args).flatMap(([k, v]) => ["--json", k + "=" + JSON.stringify(v)])], opts.timeout);
     const page = reply.result;
     if (!Array.isArray(page?.comments) || !Number.isSafeInteger(page.total) || page.total < 0 || page.offset !== args.offset) {
@@ -886,18 +937,19 @@ async function review(session, opts) {
     returned: bundle.comments.length, ...(pulled ? { pulled } : {}) };
   const result = { ...meta, ...bundle };
   if (!opts.jsonOut) return result;
-  const out = path.resolve(opts.jsonOut);
-  const sources = [...(bundle.revision?.sources ?? []).map(f => f.path), ...(bundle.revision?.comment_files ?? [])];
-  for (const file of sources) {
-    if (typeof file !== "string") continue;
-    protect(out, [file, session.entry && path.resolve(path.dirname(session.entry), file)]);
-  }
+  const out = path.resolve(nativePath(opts.jsonOut));
+  const entry = state?.file?.path;
+  protectSources(out, entry && path.isAbsolute(nativePath(entry)) ? entry : session.entry, [
+    entry, ...(state?.files ?? []), ...(bundle.revision?.sources ?? []).map(f => f.path),
+    ...(bundle.revision?.comment_files ?? []),
+  ]);
   const text = JSON.stringify(result, null, 2) + "\n";
   atomicFile(out, text);
   return { ...meta, path: out, bytes: Buffer.byteLength(text) };
 }
 
 async function sync(session, opts) {
+  checkSite(opts.site, session.file);
   const retries = integer(opts.retries ?? 2, 0, 10);
   const wait = integer(opts.retryDelay ?? 400, 0, 30000);
   const { kind } = session;
@@ -922,12 +974,21 @@ async function sync(session, opts) {
       }
       const { result } = await controlRequest(session, { state: true }, opts.timeout);
       if (!result?.file?.path) throw problem("not-found", "No file is open");
-      if (opts.file && !samePath(opts.file, result.file.path)) throw problem("stale", "The requested file is not the current entry. Open it first.");
+      if (opts.file) {
+        const current = nativePath(result.file.path);
+        const entry = path.isAbsolute(current) ? current : session.entry && nativePath(session.entry);
+        if (!entry || !path.isAbsolute(entry)) {
+          throw problem("stale", "Cannot verify the full file path. Omit FILE to reload the current document or open the target first.");
+        }
+        if (!samePath(opts.file, entry)) throw problem("stale", "The requested file is not the current entry. Open it first.");
+      }
       const receipt = await controlRequest(session, { command: "reload" }, opts.timeout);
       if (receipt.waiting || receipt.result === false) throw problem("waiting", "Reload was not confirmed. Check the viewer.");
-      return { ...meta, circuit: result.circuit, file: result.file };
+      const { result: after } = await controlRequest(session, { state: true }, opts.timeout);
+      if (after?.dialog || !after?.file?.path || !after.circuit) throw problem("failed", "No active circuit confirmed after reload");
+      return { ...meta, circuit: after.circuit, file: after.file };
     } catch (error) {
-      if (attempts > retries || !["busy", "timeout", "connection"].includes(error.sessionCode)) throw error;
+      if (attempts > retries || !["busy", "timeout"].includes(error.sessionCode)) throw error;
       await delay(wait);
     }
   }
@@ -1182,6 +1243,7 @@ async function runPush(argv) {
     }
   }
   const absFile = path.resolve(opts.manifest ?? opts.file);
+  checkSite(opts.site, opts.sessionFile, opts.urlFile, opts.fromUrlFile);
   protect(opts.sessionFile, [opts.urlFile, opts.fromUrlFile, absFile]);
   if (!isFile(absFile)) return fail("not-found", `File not found: ${absFile}`);
 
@@ -1309,7 +1371,7 @@ async function runExecOrPull(mode, argv) {
     if (!isExec || opts.out) throw new Error("Pull and --out require a panel");
     const body = ["list", "state"].includes(opts.command) ? { [opts.command]: true }
       : { command: opts.command, args: commandArgs(opts.pairs) };
-    printJson(await controlRequest(conn, body, integer(opts.timeout ?? 60, 1, 3600)), conn);
+    printJson(await controlRequest(conn, body, integer(opts.timeout ?? 120, 1, 3600)), conn);
     return 0;
   }
 
@@ -1332,7 +1394,7 @@ async function runExecOrPull(mode, argv) {
   env.RNL_PANEL_KEY = conn.key;
   const r = spawnSync(viewer.exe, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env });
   if (r.error) return fail("spawn", r.error.message);
-  if (r.stdout && r.stdout.length) process.stdout.write(r.stdout);
+  if (r.stdout && r.stdout.length) process.stdout.write(redactPanelLine(publicText(r.stdout, conn)));
   if (r.stderr && r.stderr.length) process.stderr.write(r.stderr);
   return typeof r.status === "number" ? r.status : 1;
 }
@@ -1348,7 +1410,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   try {
-    if (rest.some(a => /^--(?:key|token)(?:=|$)/.test(a))) throw new Error("Use RNL_PANEL_KEY or RNL_CONTROL_TOKEN instead of argv credentials");
+    if (argv.some(a => /^--(?:key|token)(?:=|$)/.test(a))) throw new Error("Use RNL_PANEL_KEY or RNL_CONTROL_TOKEN instead of argv credentials");
     if (rest.includes("--session-file") && !rest[rest.indexOf("--session-file") + 1]) throw new Error("--session-file requires a path");
     if (cmd === "session") return await runSession(rest);
     if (cmd === "review" || cmd === "sync") {

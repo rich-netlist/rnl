@@ -408,6 +408,18 @@ impl Drop for SessionFile {
     }
 }
 
+// The static site is public even before the browser signs in.
+fn check_session_location(site: &assets::Site, file: &std::path::Path) -> Result<(), String> {
+    let assets::Site::Directory(root) = site else { return Ok(()) };
+    let root = files::canonical(root).ok_or("cannot resolve --site")?;
+    let absolute = std::path::absolute(file).map_err(|e| e.to_string())?;
+    let parent = absolute.parent().and_then(files::canonical).ok_or("cannot resolve --session-file folder")?;
+    if parent.starts_with(&root) || files::canonical(file).is_some_and(|p| p.starts_with(&root)) {
+        return Err("--session-file must be outside --site".into());
+    }
+    Ok(())
+}
+
 fn run(options: Options, program: &Program) -> Result<(), String> {
     let site = match &options.site {
         Some(dir) => assets::Site::Directory(dir.clone()),
@@ -415,6 +427,9 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
     };
     if site.is_empty() {
         return Err("this program has no web viewer in it: build it with `node apps/web/build.mjs` and rebuild, or give --site DIR".into());
+    }
+    if let Some(file) = &options.session_file {
+        check_session_location(&site, file)?;
     }
     let settings = settings::Settings::open(options.settings.clone().unwrap_or_else(|| program.settings.clone()))?;
     let roots = files::Roots::default();
@@ -760,6 +775,18 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Options, String> {
         parse(&local("test"), list.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn private_sessions_cannot_be_published_in_the_static_site() {
+        let (_guard, dir) = crate::test_dir("private-session");
+        let root = dir.join("site");
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        let site = assets::Site::Directory(root.clone());
+        for file in [root.clone(), root.join("session"), root.join("nested/session")] {
+            assert!(check_session_location(&site, &file).is_err());
+        }
+        check_session_location(&site, &dir.join("session")).unwrap();
     }
 
     #[test]
