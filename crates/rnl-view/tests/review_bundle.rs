@@ -211,3 +211,47 @@ R3 (0 z) resistor r=3k
         assert!(net["bounds"].is_null() && net["at"].is_null());
     }
 }
+
+#[test]
+fn a_missing_terminal_does_not_borrow_the_first_drawn_pin() {
+    let doc = document(
+        r##"* partial symbol
+R1 a b 1k
+* @RNL { $S = @DEFINE-SYMBOL { %q=(0,-2) @PIN(terminal=2) }; #R1 @SET-SYMBOL $S => @PLACE(10,20) }
+* @RNL(type="comment",id="first1",anchor="#R1:1",text="one") {}
+* @RNL(type="comment",id="second",anchor="#R1:2",text="two") {}
+* @RNL(type="comment",id="named1",anchor="#R1::q",text="named") {}
+* @RNL(type="comment",id="lower1",anchor="#r1::q",text="lower") {}
+.end
+"##,
+    );
+    let missing = &bundle(&doc, "first1")["comments"][0];
+    assert_eq!(missing.get("origin"), Some(&Value::Null));
+    let terminal = &missing["context"]["objects"][0];
+    assert_eq!(terminal["kind"], "terminal");
+    assert_eq!(terminal.get("at"), Some(&Value::Null));
+    assert_eq!(terminal.get("bounds"), Some(&Value::Null));
+    assert_eq!(terminal["source"]["text"], "R1 a b 1k");
+    for id in ["second", "named1", "lower1"] {
+        let pin = &bundle(&doc, id)["comments"][0]["context"]["objects"][0];
+        assert_eq!(pin["kind"], "pin", "{id}");
+        assert_eq!(pin["at"], json!([10., 18.]), "{id}");
+        assert_eq!(pin["source"]["text"], "R1 a b 1k");
+    }
+}
+
+#[test]
+fn coincident_pins_locate_a_terminal_without_identifying_a_unique_pin() {
+    let doc = document(
+        r##"* coincident pins
+R1 a b 1k
+* @RNL { $S = @DEFINE-SYMBOL { %p=(0,-2) @PIN(terminal=1); %q=(0,-2) @PIN(terminal=2) }; #R1 @SET-SYMBOL $S => @PLACE(10,20) }
+* @RNL(type="comment",id="second",anchor="#R1:2",text="two") {}
+.end
+"##,
+    );
+    let terminal = &bundle(&doc, "second")["comments"][0]["context"]["objects"][0];
+    assert_eq!(terminal["kind"], "terminal");
+    assert_eq!(terminal["at"], json!([10., 18.]));
+    assert_eq!(terminal["source"]["text"], "R1 a b 1k");
+}

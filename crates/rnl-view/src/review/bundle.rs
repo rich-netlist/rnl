@@ -2,7 +2,7 @@
 use super::geometry::{absolute, extent, union, Bounds};
 use super::spatial::{reference, scene};
 use super::{summary, Selection};
-use crate::{Comment, CommentMark, Document, Level};
+use crate::{Comment, CommentMark, Document, Level, PinObject};
 use rnl_runtime::geom::fmt_num;
 use rnl_runtime::model::quoted;
 use rnl_runtime::numbering::{hex, sha256};
@@ -86,6 +86,7 @@ const MAX_BYTES: usize = 1024;
 struct Context<'a> {
     doc: &'a Document,
     objects: HashMap<usize, HashMap<String, usize>>,
+    pins: HashMap<usize, Vec<&'a PinObject>>,
     lines: HashMap<usize, Vec<&'a str>>,
     revision: Value,
 }
@@ -94,25 +95,20 @@ impl<'a> Context<'a> {
     fn new(doc: &'a Document) -> Self {
         let mut objects = HashMap::<usize, HashMap<String, usize>>::new();
         let mut nets = HashMap::new();
+        let mut pins = HashMap::<usize, Vec<&PinObject>>::new();
         for (i, o) in doc.objects.iter().enumerate() {
             let names = objects.entry(o.level).or_default();
             names.entry(reference(o)).or_insert(i);
             if o.kind == "net" {
                 nets.insert((o.level, reference(o).to_ascii_lowercase()), i);
             }
-        }
-        // A named pin's primary reference can differ from the terminal used in an anchor.
-        // Keep explicit terminal references ahead of the physical index fallback.
-        for (i, o) in doc.objects.iter().enumerate() {
-            let Some(pin) = &o.pin else { continue };
-            let owner = &doc.objects[pin.owner];
-            let base = reference(owner);
-            let names = objects.get_mut(&o.level).unwrap();
-            if matches!(owner.kind, "instance" | "bundle") {
-                names.entry(format!("{base}:{}", pin.index + 1)).or_insert(i);
-            }
-            for name in &pin.names {
-                names.entry(format!("{base}::{}", quoted(name))).or_insert(i);
+            if let Some(pin) = &o.pin {
+                pins.entry(pin.owner).or_default().push(pin);
+                let owner = &doc.objects[pin.owner];
+                let base = reference(owner);
+                for name in &pin.names {
+                    names.entry(format!("{base}::{}", quoted(name))).or_insert(i);
+                }
             }
         }
         // Only the host can decide whether a spelling resolves in this level (including
@@ -137,7 +133,7 @@ impl<'a> Context<'a> {
                 }
             }
         }
-        Self { doc, objects, lines: HashMap::new(), revision: revision(doc) }
+        Self { doc, objects, pins, lines: HashMap::new(), revision: revision(doc) }
     }
 
     fn source(&mut self, [index, first, last]: [u32; 3]) -> Option<Value> {
@@ -175,6 +171,45 @@ impl<'a> Context<'a> {
         Some(source)
     }
 
+    // A physical pin index is not a terminal number. The runtime supplies the location
+    // of a resolved terminal even when several pins occupy that point.
+    fn pin_anchor(&mut self, level: &Level, target: &str, c: &Comment) -> Option<Value> {
+        use rnl_runtime::syntax::{parse_record, ObjExpr, Sep};
+
+        if c.target.as_deref() != Some(target) || !target.starts_with('#') || !target.contains(':') {
+            return None;
+        }
+        // Use the reference grammar so quoted instance and pin names can contain colons.
+        let body = parse_record(&format!("@RNL {{ {target} }}")).body?;
+        let ObjExpr::Ref(r) = &body.members.first()?.segments.first()?.args.first()?.obj else { return None };
+        let part = r.path.first()?;
+        let name = r.name.as_deref()?;
+        let names = self.objects.get(&level.host)?;
+        // Only a host-confirmed target can use a different spelling of its instance.
+        let owner = names.get(&format!("#{}", quoted(name))).copied().or_else(|| {
+            self.doc
+                .objects
+                .iter()
+                .position(|o| o.level == level.host && o.kind == "instance" && o.name.eq_ignore_ascii_case(name))
+        })?;
+        let mut pins = self.pins.get(&owner).into_iter().flatten();
+        let is_pin = match part.sep {
+            Sep::Sub => pins.any(|p| p.names.contains(&part.name)),
+            Sep::Term => c.origin.is_some_and(|at| {
+                pins.filter(|p| p.at.is_some_and(|pos| super::geometry::distance(pos, at) <= 1e-6)).take(2).count() == 1
+            }),
+        };
+        if part.sep == Sep::Sub && !is_pin {
+            return None;
+        }
+        let kind = if is_pin { "pin" } else { "terminal" };
+        let mut item = json!({"ref":target,"kind":kind,"bounds":null,"at":c.origin});
+        if let Some(source) = self.doc.objects[owner].lines.and_then(|lines| self.source(lines)) {
+            item["source"] = source;
+        }
+        Some(item)
+    }
+
     fn objects(&mut self, level: &Level, bounds: &HashMap<usize, Bounds>, row: &Value, c: &Comment) -> Value {
         let mut refs = BTreeMap::new();
         for item in std::iter::once(&row["explicit_anchor"]).chain(
@@ -186,6 +221,10 @@ impl<'a> Context<'a> {
         }
         let mut objects = Vec::new();
         for (name, kind) in refs {
+            if let Some(pin) = self.pin_anchor(level, name, c) {
+                objects.push(pin);
+                continue;
+            }
             let mut item = json!({"ref":name,"kind":kind,"bounds":null,"at":null});
             // The runtime has already located the exact terminal, even for reordered symbol pins.
             // A net's origin is the scene origin, not the location of the net.

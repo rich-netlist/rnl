@@ -1009,12 +1009,13 @@ R1 a b 1k
 * @RNL { #R1 @PLACE(10,20) }
 * @RNL(type="comment", id="number", anchor="#R1:1", text="pin") {}
 * @RNL(type="comment", id="named1", anchor="#R1::p", text="pin") {}
+* @RNL(type="comment", id="lower1", anchor="#r1::p", text="pin") {}
 .end
 `;
   try {
     for (const api of [core, worker]) {
       const [level] = await api.commentSummary({ entry, files: { [entry]: source } }, { with_context: true });
-      assert.equal(level.comments.length, 2);
+      assert.equal(level.comments.length, 3);
       for (const row of level.comments) {
         const [pin] = row.context.objects;
         assert.equal(pin.ref, row.anchor);
