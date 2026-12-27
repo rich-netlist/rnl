@@ -201,6 +201,32 @@ The port stays the same. New requests with the old key immediately receive HTTP 
 releases it. The Viewer saves neither the bridge state nor the key in
 `settings.json` or `localStorage`.
 
+### Collect a live review
+
+These examples use the Viewer and [session helper](../../skills/rnl/references/tools.md#save-a-viewer-session)
+from `main`, after Viewer 0.7.1. Run the helper from the repository root.
+Set `SESSION` to a private file path. For an existing **Connect Agent…**
+bridge, put the key in `RNL_CONTROL_TOKEN` or name its environment variable
+with `--token-env VAR`. Keep the key off the command line.
+
+```sh
+node skills/rnl/scripts/panel.mjs session save --session-file "$SESSION" --url "$CONTROL_URL" --check
+node skills/rnl/scripts/panel.mjs review --session-file "$SESSION" --json-out review.json
+```
+
+For a served page, start
+`rnl-viewer --serve --agent-control --session-file "$SESSION" amp.sp`
+instead of running `session save`. This [Local option](../local/README.md#shell-control)
+writes the control credential privately and suppresses the control line.
+For the native window, remove the helper's session file when finished.
+
+Desktop uses native `comment_summary` IPC for the same
+[`list-comments` options](../viewer-ui/README.md#the-agent-api) as Web, Local
+and Panel. The helper collects the displayed level with marks and object
+context, including edits visible in the current reading. After saving changes
+on disk, `node skills/rnl/scripts/panel.mjs sync --session-file "$SESSION"`
+requests a reload and checks that a circuit is active with no open dialog.
+
 ### Send commands
 
 Set `CONTROL_URL` to the full URL ending in `/control`. Supply the key in the

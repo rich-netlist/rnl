@@ -96,6 +96,47 @@ Read the words, layer, anchor and bounds first. Coordinates are in scene units w
 
 A sketch may have no words. Keep all its strokes together and set the layer on the record. Editing marks replaces the complete list. Omit marks to preserve them. After changing the netlist, check the result, read the latest review again and reply in its original file. Resolve the original only when the request is satisfied.
 
+## Review bundles
+
+For a **saved** review, run these commands with a Core build from `main`.
+Use the file containing the comments, such as the sidecar that includes the netlist.
+
+```sh
+rnl comments amp.sp.comment.rnl --summary --with-marks --with-context --json-out review.json
+rnl comments amp.sp.comment.rnl --json-out records.json
+```
+
+The first command extends the compact summary. Both detail flags require
+`--summary` and work independently. The second saves the ordinary comment
+records. `--json-out FILE` implies `--json` and writes UTF-8 with a final LF
+directly to disk, avoiding terminal wrapping and a second copy on stdout.
+It refuses to overwrite the entry, files read through includes or a local
+manifest input. Choose a separate output path.
+
+- **Marks.** Each item in a comment's `marks` keeps its local `points` and
+  adds a reconstructed RNL `statement` and absolute `scene_points` (null
+  without a located origin). Use the scene points to compare strokes with
+  the drawing. The statement uses the original coordinate system.
+- **Revision.** Each level gets a `revision`. Its `document_sha256` covers
+  the paths and decoded texts of the whole reading. Each entry in `sources`
+  gives `file_index`, `path`, `name` and the SHA-256 of the decoded text as
+  UTF-8. `comment_files` lists the distinct paths of the selected comments
+  on that level in sorted order.
+- **Objects.** Each comment's `context.objects` combines the explicit anchor
+  and the intersecting, enclosed and nearby candidates, once per `ref`.
+  Check `kind`, `bounds` and `at`. Missing geometry is null. When available,
+  `source` gives `file`, `file_index`, one-based `first_line` and `last_line`
+  and a `text` excerpt from the object or the pin's owner. The line range
+  describes the original span. If `truncated: true`, read that range in the
+  source for the rest. Each excerpt is limited to 16 lines and 1,024 UTF-8 bytes.
+
+With the matching runtime, call `core.commentSummary(request, { with_marks: true, with_context: true })`.
+Pass filters such as `id` in the same options object.
+
+For a **live** review, [use the session helper](tools.md#review-and-refresh-a-live-session)
+to read the displayed level before saving or reloading. A bundle can contain
+private circuit text and paths. Share only the excerpts needed for review.
+
 ## In the viewers
 
 The desktop, local, web and VS Code viewers show and edit the current circuit's comments.
@@ -139,7 +180,17 @@ In viewers with the pen enabled, the first stroke starts a private draft. Add op
 await window.rnlViewer.run("list-comments", { offset: 0, limit: 20 });
 ```
 
-The same read-only command works through `--agent-control`. It lists the displayed circuit independent of visibility filters and excludes pending sketches and raw points. Filter by `source`, `id` or `layer` (use `default` for an omitted layer). Advance the offset by the number returned until reaching `total`. Spatial details depend on the host.
+The same read-only command works through `--agent-control`. It lists the displayed
+circuit regardless of visibility filters and excludes unfinished sketches.
+Filter by `source`, `id` or `layer` (use `default` for an omitted layer).
+
+On `main`, Desktop (including **File › Connect Agent…**), Web, Local and Panel
+accept `withMarks: true` and `withContext: true` in that call. Both default
+to false. They add [mark details](#review-bundles) and object context respectively.
+With context, a nonempty page also has a top-level `revision`. Advance
+`offset` by the actual number of comments returned until reaching `total`,
+even when a page is short. An extended page can report `truncated: true`
+when it reaches the response budget. Restart if the document hash changes.
 
 Viewer 0.7.1 omits comments from images by default. On `main`, **File › Export Image › Export SVG / Export PNG** and the agent commands `export-svg` and `export-png` follow the current comment switch, thread status and visible color layers. The image includes the selected marks and thread counts. It omits floating cards and unposted drafts.
 

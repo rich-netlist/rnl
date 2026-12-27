@@ -190,10 +190,18 @@ To replace strokes, pass `edit_comments: {op: "update-comment", id, marks, layer
 
 ```js
 const rows = await core.commentSummary(request, { layer: "red" });
+const bundle = await core.commentSummary(request, { layer: "red", with_marks: true, with_context: true });
 const [picture] = await core.commentSvg(request, { id: "k3f9ab", crop: "context" });
 ```
 
-Both methods accept the normal build input and a filter with optional `id`, `source`, `level`, `host` and `layer`. The raw requests add `comment_summary` or `comment_svg` containing this filter. The answer under the same key is an array of `{level, host, comments}` or `{level, host, svg}`. Pictures also take `dark: true` and `crop: "context"` (requires a unique id). The calls are synchronous on `loadCore` and asynchronous on `startCore`. A normal build only adds optional comment metadata and bounds. See [comment inspection](../../crates/rnl-view/README.md#comment-inspection) for geometry and limits.
+On `main`, `commentSummary` accepts two independent booleans, both false by
+default. `with_marks` adds each comment's `marks`, including reconstructed
+`statement` and absolute `scene_points` (null without an origin).
+`with_context` adds `context.objects` to each comment and `revision` to each
+level. See [review bundles](../../skills/rnl/references/comments.md#review-bundles)
+for fields and excerpt limits. These options also work inside raw `comment_summary`.
+
+Both methods accept the normal build input and a filter with optional `id`, `source`, `level`, `host` and `layer`. The raw requests add `comment_summary` or `comment_svg` containing this filter. The answer under the same key is an array of `{level, host, comments, revision?}` or `{level, host, svg}`. Pictures also take `dark: true` and `crop: "context"` (requires a unique id). The calls are synchronous on `loadCore` and asynchronous on `startCore`. A normal build only adds optional comment metadata and bounds. See [comment inspection](../../crates/rnl-view/README.md#comment-inspection) for geometry and limits.
 
 A request `{"comment_file": {"source": "amp.sp", "dialect": "spice"}}` answers `{"comment_file": "..."}`, the text of a new comment file for the netlist `source`, a path from the comment file, in `dialect`, `spice` or `spectre` ([`rnl_edit::comments::comment_file`](../../crates/rnl-edit/README.md#comments)): a title, the include of the source and the header record. The core knows no name for a comment file; the caller chooses where it goes. A dialect that is neither is refused with RNL8602, as an error with the kind as fields.
 
