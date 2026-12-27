@@ -629,7 +629,7 @@ and chat. The writers request mode `0600` on Unix. Choose one launch method.
 | Local | `rnl-viewer-local --agent-control --session-file "$SESSION" amp.sp` |
 | Desktop in serve mode | `rnl-viewer --serve --agent-control --session-file "$SESSION" amp.sp` |
 | Existing native desktop bridge | `node scripts/panel.mjs session save --session-file "$SESSION" --url "$CONTROL_URL" --check` |
-| New sidebar Panel | `node scripts/panel.mjs push --session-file "$SESSION" --open-browser amp.sp` |
+| New sidebar Panel | `node scripts/panel.mjs push --session-file "$SESSION" amp.sp` |
 
 - **Local or serve mode** writes a `control` record, rejects a path inside
   `--site DIR` and omits the control token from stdout. With `--no-browser`,
@@ -642,7 +642,7 @@ and chat. The writers request mode `0600` on Unix. Choose one launch method.
   on the command line. `--check` queries health before saving. Check
   `ready` before issuing commands. Save again after a key rotation.
 - **Panel** writes a `panel` record and prints a redacted ready message.
-  Without `--open-browser`, open the private `url` from the file in the
+  Read `url` from the private session file and open it in the
   agent's browser panel while the push waits. Wait for the final receipt.
   Use `sync` to reuse the session. `push --session-file` names an output.
   Remove helper-created files yourself when finished.
