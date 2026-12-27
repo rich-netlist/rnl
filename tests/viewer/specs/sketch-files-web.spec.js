@@ -615,7 +615,49 @@ R2 b 0 2k
         return groups;
       };
       const oversized = await window.rnlViewer.run("list-comments", { id: "ink", withContext: true });
-      return { first, second, oversized };
+
+      // Default mode (!withMarks && !withContext) large response paginates without adding `truncated`.
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        for (const g of groups) for (const row of g.comments) {
+          row.nearby = [{ ref: "#R1", kind: "instance", evidence: "x".repeat(55000) }];
+        }
+        return groups;
+      };
+      const defaultLarge = await window.rnlViewer.run("list-comments", {});
+
+      // Strict (level, host) match: single group from another level/host is never used as fallback.
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        return [{ ...groups[0], host: groups[0].host + 99 }];
+      };
+      const wrongHostDefault = await window.rnlViewer.run("list-comments", { id: "ink" });
+      const wrongHostExtended = await window.rnlViewer.run("list-comments", { id: "ink", withMarks: true });
+
+      // Drift guard: mismatched text or mark_count under withMarks/withContext returns busy instead of mixing snapshots.
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        groups[0].comments = groups[0].comments.map((row) => row.id === "ink" ? { ...row, text: "Externally changed on disk" } : row);
+        return groups;
+      };
+      const driftedText = await window.rnlViewer.run("list-comments", { id: "ink", withContext: true });
+
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        groups[0].comments = groups[0].comments.map((row) => row.id === "ink" ? { ...row, mark_count: 99 } : row);
+        return groups;
+      };
+      const driftedMarks = await window.rnlViewer.run("list-comments", { id: "ink", withMarks: true });
+
+      // Missing row in summary under withMarks/withContext returns busy instead of silently omitting marks/context.
+      shell.commentSummary = async (shown, filter, preview) => {
+        const groups = await orig(shown, filter, preview);
+        groups[0].comments = groups[0].comments.filter((row) => row.id !== "ink");
+        return groups;
+      };
+      const missingRow = await window.rnlViewer.run("list-comments", { id: "ink", withMarks: true });
+
+      return { first, second, oversized, defaultLarge, wrongHostDefault, wrongHostExtended, driftedText, driftedMarks, missingRow };
     } finally {
       shell.commentSummary = orig;
     }
@@ -629,4 +671,13 @@ R2 b 0 2k
   expect(paged.second.result.comments).toHaveLength(1);
   expect(paged.second.result.comments[0].id).toBe("answer");
   expect(paged.oversized).toMatchObject({ ok: false, reason: "failed", message: expect.stringContaining("size limit") });
+  expect(paged.defaultLarge.ok).toBe(true);
+  expect(paged.defaultLarge.result.comments).toHaveLength(1);
+  expect(paged.defaultLarge.result).not.toHaveProperty("truncated");
+  expect(paged.wrongHostDefault.ok).toBe(true);
+  expect(paged.wrongHostDefault.result.comments[0]).not.toHaveProperty("explicit_anchor");
+  expect(paged.wrongHostExtended).toMatchObject({ ok: false, reason: "busy", message: "The circuit changed." });
+  expect(paged.driftedText).toMatchObject({ ok: false, reason: "busy", message: "The circuit changed." });
+  expect(paged.driftedMarks).toMatchObject({ ok: false, reason: "busy", message: "The circuit changed." });
+  expect(paged.missingRow).toMatchObject({ ok: false, reason: "busy", message: "The circuit changed." });
 });

@@ -22,7 +22,7 @@ async function calls(page, viewer, answers, body) {
     };
     const desktop = (await import("../shells/desktop.js")).default;
     await new Function("desktop", `return (${body})(desktop)`)(desktop);
-    return recorded.filter((c) => ["write_project_archive", "write_project_file", "save_image", "pick_project_save", "export_svg", "comment_summary"].includes(c.command));
+    return recorded.filter((c) => ["write_project_archive", "write_project_file", "save_image", "pick_project_save", "export_svg", "comment_summary", "file_texts"].includes(c.command));
   }, { answers, body: body.toString() });
 }
 
@@ -138,6 +138,86 @@ test("Desktop commentSummary splits SummaryOptions from Filter, preserves subcir
       unit: null,
     },
   ]);
+});
+
+test("Desktop commentSummary hydrates unloaded shown.files via file_texts and pins displayed texts without overriding explicit edits or solve outputs", async ({ page, viewer }) => {
+  const recorded = await calls(page, viewer, {
+    reading_core: { version: "0.7.0", format: 3 },
+    file_texts: ["* top from KeptTexts\n.include sub.inc\n.end\n", ""],
+    solve_preview: {
+      document: {
+        file: "sub.inc",
+        files: [
+          { path: "top.sp", text: "" },
+          { path: "sub.inc", text: "* solved sub\n" },
+        ],
+        levels: [{ title: "sub", host: 1 }],
+      },
+      report: {},
+    },
+    comment_summary: [],
+  }, async (desktop) => {
+    // 1. Non-preview: hydrates empty top.sp and genuinely empty.inc via file_texts once, pins both, and keeps explicit unsaved edit for sub.inc higher priority.
+    const localSrc = { path: "C:/w/top.sp" };
+    const reader = await desktop.reader(localSrc, { "sub.inc": "* unsaved sub edit\n" });
+    const subDoc = {
+      file: "sub.inc",
+      files: [
+        { path: "top.sp", text: "" },
+        { path: "empty.inc", text: "" },
+        { path: "sub.inc", text: "* older sub text\n" },
+        { path: "<bundled>/0.4/rnl-std-all.rnl", text: "* std\n" },
+      ],
+      levels: [{ title: "sub", host: 1 }],
+    };
+    reader.finish(subDoc);
+    await desktop.commentSummary(subDoc, { level: "sub", host: 1, with_context: true }, false);
+    // A second call must not invoke file_texts again even though empty.inc is still "".
+    await desktop.commentSummary(subDoc, { level: "sub", host: 1, with_marks: true }, false);
+
+    // 2. Preview: does not pin an unhydrated empty non-active file ("top.sp") as "" and keeps explicit pre-solve edits beneath solves.written().
+    const solved = await desktop.solve(localSrc, { config: "", level: "sub" }, { "top.sp": "* pre-solve top\n" });
+    await desktop.commentSummary(solved.document, { level: "sub", host: 1, with_marks: true }, true);
+  });
+
+  expect(recorded.map((c) => c.command)).toEqual(["file_texts", "comment_summary", "comment_summary", "comment_summary"]);
+  expect(recorded[0].args.paths).toEqual(["top.sp", "empty.inc"]);
+  expect(recorded[1].args).toMatchObject({
+    path: "C:/w/top.sp",
+    file: "sub.inc",
+    preview: false,
+    edits: {
+      "top.sp": "* top from KeptTexts\n.include sub.inc\n.end\n",
+      "empty.inc": "",
+      "sub.inc": "* unsaved sub edit\n",
+    },
+    filter: { level: "sub", host: 1 },
+    options: { with_context: true },
+  });
+  expect(recorded[1].args.edits).not.toHaveProperty("<bundled>/0.4/rnl-std-all.rnl");
+  expect(recorded[2].args).toMatchObject({
+    path: "C:/w/top.sp",
+    file: "sub.inc",
+    preview: false,
+    edits: {
+      "top.sp": "* top from KeptTexts\n.include sub.inc\n.end\n",
+      "empty.inc": "",
+      "sub.inc": "* unsaved sub edit\n",
+    },
+    filter: { level: "sub", host: 1 },
+    options: { with_marks: true },
+  });
+  expect(recorded[3].args).toMatchObject({
+    path: "C:/w/top.sp",
+    file: "sub.inc",
+    preview: true,
+    edits: {
+      "top.sp": "* pre-solve top\n",
+      "sub.inc": "* solved sub\n",
+    },
+    filter: { level: "sub", host: 1 },
+    options: { with_marks: true },
+  });
 });
 
 test("Save Project writes the archive with no path of its own, where the dialog was answered, and offers it next time", async ({ page, viewer }) => {

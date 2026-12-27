@@ -438,6 +438,22 @@ export default {
     };
     const hashes = new Map();
     let drawn = null;
+    // the texts of the other files, which the reading of one leaves out, for the netlist pane: those the reading of
+    // this open left out are those it was read from, which the app kept for it (reading.rs `KeptTexts`)
+    const textsLoaded = new WeakSet();
+    const loadTexts = async (target) => {
+      if (textsLoaded.has(target)) return;
+      const missing = target.files.filter((f) => !f.text);
+      if (!missing.length) {
+        textsLoaded.add(target);
+        return;
+      }
+      const got = await invoke("file_texts", { source: args, paths: missing.map((f) => f.path), requestId });
+      if (Array.isArray(got)) {
+        missing.forEach((f, k) => { f.text = got[k] ?? ""; });
+        textsLoaded.add(target);
+      }
+    };
     progress?.("reading");
     return {
       core,
@@ -483,18 +499,11 @@ export default {
         try { return await invoke("read_rest", { source: args, file, bind, constraints }); }
         catch (e) { if (String(e) === "not kept") return null; throw e; }
       },
-      // the texts of the other files, which the reading of one leaves out, for the netlist pane: those the reading of
-      // this open left out are those it was read from, which the app kept for it (reading.rs `KeptTexts`)
-      async texts(doc) {
-        const missing = doc.files.filter((f) => !f.text);
-        if (!missing.length) return;
-        const got = await invoke("file_texts", { source: args, paths: missing.map((f) => f.path), requestId });
-        missing.forEach((f, k) => { f.text = got[k] ?? ""; });
-      },
+      texts: loadTexts,
       symbols: (file) => invoke("file_symbols", { source: args, file }),
       finish(doc) {
         unlisten?.();
-        if (doc) readOf.set(doc, { args, file: doc.file, bind, constraints, drawn });
+        if (doc) readOf.set(doc, { args, file: doc.file, bind, constraints, drawn, texts: loadTexts });
       },
     };
   },
@@ -678,6 +687,21 @@ export default {
     if (!baseArgs) {
       throw new Error("This document was not loaded in this window. Reopen the file and try again.");
     }
+    if (read?.texts && Array.isArray(shown?.files)
+        && shown.files.some((f) => typeof f?.path === "string" && !f.path.startsWith("<") && f.text === "")) {
+      await read.texts(shown);
+    }
+    // Pin the displayed file texts in edits so external disk changes cannot mix with the shown comments.
+    // Explicit unsaved edits keep priority; in preview mode edits sit beneath solves.written() and previewFiles.
+    let pinned = null;
+    if (Array.isArray(shown?.files)) {
+      for (const f of shown.files) {
+        if (typeof f?.path !== "string" || f.path.startsWith("<") || typeof f.text !== "string") continue;
+        if (isPreview && typeof shown?.file === "string" && f.path !== shown.file && f.text === "") continue;
+        (pinned ??= {})[f.path] = f.text;
+      }
+    }
+    const edits = pinned ? { ...pinned, ...(baseArgs.edits ?? {}) } : baseArgs.edits;
     const { with_marks, with_context, ...restFilter } = filter && typeof filter === "object" ? filter : {};
     const options = with_marks !== undefined || with_context !== undefined
       ? {
@@ -691,6 +715,7 @@ export default {
     const previewFiles = isPreview && previewInfo?.written ? previewInfo.written : null;
     return invoke("comment_summary", {
       ...baseArgs,
+      edits,
       filter: restFilter,
       ...(options ? { options } : {}),
       preview: isPreview,

@@ -2077,3 +2077,134 @@ R2 b 0 2k
     await bridge.stop();
   }
 });
+
+test("panel returns busy on in-flight GET /panel/job when another tab updates files, then syncs and resumes, and reports persisted:false on IndexedDB failure", async ({ page }) => {
+  test.setTimeout(45000);
+  const bridge = await startMockBridge();
+  let holdJobResolve = null;
+  let heldJobArrived = null;
+  const origHandler = bridge.state.server.listeners("request")[0];
+  bridge.state.server.removeAllListeners("request");
+  bridge.state.server.on("request", (req, res) => {
+    const url = new URL(req.url || "/", bridge.origin);
+    if (req.method === "GET" && url.pathname === "/panel/job" && holdJobResolve) {
+      const release = holdJobResolve;
+      holdJobResolve = null;
+      heldJobArrived?.();
+      heldJobArrived = null;
+      release.then(() => origHandler(req, res));
+      return;
+    }
+    origHandler(req, res);
+  });
+
+  try {
+    await openPanel(page, bridge);
+    const push1 = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, encoding: "utf-8", baseHash: sha256(simpleNetlist) }],
+    });
+    expect(push1).toMatchObject({ ok: true, result: { entry: "/work/top.sp", level: "top.sp", reloaded: true } });
+    expect(push1.result).not.toHaveProperty("persisted");
+
+    // 1. Hold page's next GET /panel/job in flight while simulating a sibling tab updating IndexedDB and broadcasting filesChanged.
+    let releaseHeldJob = null;
+    holdJobResolve = new Promise((r) => { releaseHeldJob = r; });
+    const jobHeld = new Promise((r) => { heldJobArrived = r; });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await jobHeld;
+
+    await page.evaluate(async ({ origin, key, nextText, nextHash }) => {
+      const { createSnapshotStore, serializeSnapshot, snapshotStorageKey } = await import("./panel-protocol.js");
+      const storageKey = snapshotStorageKey(origin, key);
+      const store = createSnapshotStore({ storageKey, dbName: "rnl-panel-store", dbVersion: 1, storeName: "snapshots" });
+      const loaded = await store.load();
+      const prev = loaded.snapshot;
+      const updated = {
+        ...prev,
+        entry: "/work/other.sp",
+        entryVpath: "/work/other.sp",
+        activeEntry: "/work/other.sp",
+        level: "other.sp",
+        files: new Map([[
+          "/work/other.sp",
+          {
+            wirePath: "/work/other.sp",
+            vpath: "/work/other.sp",
+            text: nextText,
+            encoding: "utf-8",
+            baseHash: nextHash,
+            created: false,
+            pending: false,
+          },
+        ]]),
+      };
+      const saved = await store.saveFull(serializeSnapshot(updated), prev.rev);
+      if (!saved.ok) throw new Error(`saveFull failed: ${JSON.stringify(saved)}`);
+      const ch = new BroadcastChannel(`rnl-panel-sync:${storageKey}`);
+      ch.postMessage({
+        type: "updated",
+        sender: "external-tab",
+        rev: saved.rev,
+        prevRev: saved.prevRev,
+        levelOnly: false,
+        entryVpath: "/work/other.sp",
+        pendingCount: 0,
+        filesChanged: true,
+      });
+      ch.close();
+    }, { origin: bridge.origin, key: bridge.key, nextText: otherNetlist, nextHash: sha256(otherNetlist) });
+
+    // Enqueue a job and release the held GET /panel/job: panel must return busy rather than executing on stale state or dropping the job.
+    const busyExecPromise = bridge.enqueue({ op: "exec", command: "state", args: {} });
+    releaseHeldJob();
+    const busyExec = await busyExecPromise;
+    expect(busyExec).toMatchObject({
+      ok: false,
+      reason: "busy",
+      error: "Panel session is syncing updates from another tab.",
+    });
+
+    // After returning busy, panel flushes remote sync to adopt other.sp and handles the next command cleanly.
+    const afterSync = await bridge.enqueue({ op: "exec", command: "state", args: {} });
+    expect(afterSync.ok).toBe(true);
+    expect(afterSync.result.circuit).toBe("other.sp");
+
+    // 2. IndexedDB persistence failure on handlePush still reloads the circuit, sets persisted: false, and keeps rev honest.
+    const revBeforeFail = await page.evaluate(async ({ origin, key }) => {
+      const { createSnapshotStore, snapshotStorageKey } = await import("./panel-protocol.js");
+      const store = createSnapshotStore({ storageKey: snapshotStorageKey(origin, key), dbName: "rnl-panel-store", dbVersion: 1, storeName: "snapshots" });
+      return (await store.load()).snapshot.rev;
+    }, { origin: bridge.origin, key: bridge.key });
+
+    await page.evaluate(() => {
+      const origPut = IDBObjectStore.prototype.put;
+      window.__restoreIdbPut = () => { IDBObjectStore.prototype.put = origPut; };
+      IDBObjectStore.prototype.put = function failingPut() {
+        throw new DOMException("Simulated quota error", "QuotaExceededError");
+      };
+    });
+    const unpersistedPush = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, encoding: "utf-8", baseHash: sha256(simpleNetlist) }],
+    });
+    await page.evaluate(() => window.__restoreIdbPut?.());
+
+    expect(unpersistedPush).toMatchObject({
+      ok: true,
+      result: {
+        entry: "/work/top.sp",
+        level: "top.sp",
+        rev: revBeforeFail,
+        reloaded: true,
+        persisted: false,
+      },
+    });
+    await expect(page.locator("body")).toHaveAttribute("data-panel-storage", "failed");
+    expect(await page.evaluate(() => window.viewer.doc.levels[0].title)).toBe("top.sp");
+  } finally {
+    await bridge.stop();
+  }
+});

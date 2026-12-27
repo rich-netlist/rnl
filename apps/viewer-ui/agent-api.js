@@ -793,6 +793,7 @@ async function listComments({ offset = 0, limit = 50, id, layer, source, withMar
   const page = all.slice(offset, offset + limit);
   const rows = new Map();
   const key = (c) => JSON.stringify([c.file, c.line, c.id, c.origin, c.bounds ?? null]);
+  const extended = withMarks || withContext;
   let matchedGroup = null;
   if (page.length && shell.commentSummary) {
     const groups = await shell.commentSummary(
@@ -806,16 +807,31 @@ async function listComments({ offset = 0, limit = 50, id, layer, source, withMar
       previewShown(),
     );
     if (Array.isArray(groups)) {
-      matchedGroup = groups.find((g) => g.level === level.title && g.host === level.host)
-        ?? (groups.length === 1 ? groups[0] : null);
-      const sourceGroups = matchedGroup ? [matchedGroup] : groups;
-      for (const group of sourceGroups) for (const row of group.comments ?? []) {
-        const k = key(row);
-        rows.set(k, rows.has(k) ? null : row);
+      matchedGroup = groups.find((g) => g.level === level.title && g.host === level.host) ?? null;
+      if (matchedGroup) {
+        for (const row of matchedGroup.comments ?? []) {
+          const k = key(row);
+          rows.set(k, rows.has(k) ? null : row);
+        }
       }
     }
   }
   if (shown !== doc || level !== doc.levels[current]) return failure("busy", "The circuit changed.");
+  if (extended && page.length) {
+    if (!matchedGroup) return failure("busy", "The circuit changed.");
+    for (const c of page) {
+      const row = rows.get(key(c));
+      if (!row) return failure("busy", "The circuit changed.");
+      if ((row.text ?? null) !== (c.text ?? null) || row.mark_count !== (c.marks?.length ?? 0)) {
+        return failure("busy", "The circuit changed.");
+      }
+      if (withMarks && !Array.isArray(row.marks)) return failure("busy", "The circuit changed.");
+      if (withContext && (!row.context || typeof row.context !== "object")) return failure("busy", "The circuit changed.");
+    }
+    if (withContext && (!matchedGroup.revision || typeof matchedGroup.revision !== "object")) {
+      return failure("busy", "The circuit changed.");
+    }
+  }
   const revision = withContext && matchedGroup?.revision !== undefined ? matchedGroup.revision : undefined;
   const base = {
     level: level.title,
@@ -827,7 +843,7 @@ async function listComments({ offset = 0, limit = 50, id, layer, source, withMar
   };
   const BUDGET = 95000;
   const TRUNCATED_OVERHEAD = ',"truncated":true'.length;
-  let size = JSON.stringify(base).length;
+  let size = extended ? JSON.stringify(base).length : 0;
   const comments = [];
   let truncated = false;
   for (const { marks, resolved, ...c } of page) {
@@ -848,13 +864,18 @@ async function listComments({ offset = 0, limit = 50, id, layer, source, withMar
       mark_count: marks.length,
       point_count: marks.reduce((n, mark) => n + mark.points.length, 0),
     };
-    const itemSize = JSON.stringify(item).length + (comments.length ? 1 : 0);
-    const projectedSize = size + itemSize + (comments.length + 1 < page.length ? TRUNCATED_OVERHEAD : 0);
-    if (projectedSize > BUDGET && comments.length) {
-      truncated = true;
-      break;
+    if (extended) {
+      const itemSize = JSON.stringify(item).length + (comments.length ? 1 : 0);
+      const projectedSize = size + itemSize + (comments.length + 1 < page.length ? TRUNCATED_OVERHEAD : 0);
+      if (projectedSize > BUDGET && comments.length) {
+        truncated = true;
+        break;
+      }
+      size += itemSize;
+    } else {
+      size += JSON.stringify(item).length;
+      if (size > BUDGET && comments.length) break;
     }
-    size += itemSize;
     comments.push(item);
   }
   const result = json({ ...base, comments, ...(truncated ? { truncated: true } : {}) });

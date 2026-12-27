@@ -938,6 +938,7 @@ async function handlePush(job) {
       level: next.level,
       rev: saved.ok ? saved.rev : next.rev,
       reloaded: true,
+      ...(saved.ok ? {} : { persisted: false }),
       ...(next.manifest ? { partial: next.manifest.partial, files: next.files.size } : {}),
     },
   });
@@ -1183,6 +1184,30 @@ async function pollOnce() {
     }
     if (job) {
       ranJob = true;
+      const hasJobId = job && typeof job === "object" && (typeof job.id === "string" || typeof job.id === "number");
+      if (storageError?.reason === "stale") {
+        if (hasJobId) {
+          await postResult({
+            id: job.id,
+            ok: false,
+            reason: "stale",
+            error: storageError.error || "Another tab updated this panel session.",
+          });
+        }
+        setStatus("conflict");
+        return;
+      }
+      if (remoteSyncNeeded || remoteSyncRunning) {
+        if (hasJobId) {
+          await postResult({
+            id: job.id,
+            ok: false,
+            reason: "busy",
+            error: "Panel session is syncing updates from another tab.",
+          });
+        }
+        return;
+      }
       await runJob(job);
     }
   } catch {

@@ -1168,4 +1168,107 @@ R1 x y 5k
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn comment_summary_pinned_shown_files_ignore_external_disk_drift() {
+        let dir = temp_dir("pinned-drift");
+        let top_v1 = "\
+* pinned-top
+* @RNL(type=\"header\") { @VERSION(\"0.4\") }
+.include sub.inc
+R1 a 0 1k
+X1 a 0 sub
+* @RNL { #R1 @PLACE(0, 0); #X1 @PLACE(12, 0); }
+* @RNL(type=\"comment\", id=\"orig-c1\", anchor=\"#R1\", layer=\"red\", text=\"Original R1 note\") {
+*   @LINE {(0, 1) (2, 1)};
+* }
+.end
+";
+        let sub_v1 = "\
+.subckt sub x y
+R2 x y 2k
+* @RNL { #R2 @PLACE(0, 0); }
+.ends sub
+";
+        let top_disk_v2 = "\
+* external-rewrite
+* @RNL(type=\"header\") { @VERSION(\"0.4\") }
+.include sub.inc
+R1 a 0 99k
+X1 a 0 sub
+* @RNL { #R1 @PLACE(40, 20); #X1 @PLACE(50, 20); }
+* @RNL(type=\"comment\", id=\"orig-c1\", anchor=\"#R1\", layer=\"red\", text=\"Modified on disk\") {
+*   @LINE {(0, 1) (2, 1)};
+*   @LINE {(2, 1) (4, 2)};
+* }
+.end
+";
+        let top_path = dir.join("top.sp");
+        let sub_path = dir.join("sub.inc");
+        std::fs::write(&top_path, top_v1).unwrap();
+        std::fs::write(&sub_path, sub_v1).unwrap();
+        let top_str = rnl_files::path_str(&top_path);
+
+        let build_opts =
+            rnl_view::BuildOptions { svg: false, primitives: false, flylines: false, ..Default::default() };
+        let filter: rnl_view::review::Filter =
+            serde_json::from_value(serde_json::json!({ "level": "top.sp", "host": 0 })).unwrap();
+        let ext_opts = rnl_view::review::SummaryOptions { with_marks: true, with_context: true };
+
+        let baseline = summarize_resolved(
+            crate::reading::ResolvedSource {
+                path: Some(top_str.clone()),
+                name: None,
+                text: None,
+                edits: None,
+                pool: Vec::new(),
+                auto_include: Some(false),
+                unit: None,
+                context: None,
+                remote: false,
+            },
+            &build_opts,
+            &[],
+            None,
+            Some("top.sp"),
+            None,
+            None,
+            &filter,
+            ext_opts,
+        )
+        .unwrap();
+
+        // Simulate external disk edit after the document was loaded in the viewer.
+        std::fs::write(&top_path, top_disk_v2).unwrap();
+
+        // Pinning the displayed files into `edits` keeps summary, marks, context and revision 100% aligned with v1.
+        let mut pinned = HashMap::new();
+        pinned.insert("top.sp".to_string(), top_v1.to_string());
+        pinned.insert("sub.inc".to_string(), sub_v1.to_string());
+        let after_drift = summarize_resolved(
+            crate::reading::ResolvedSource {
+                path: Some(top_str),
+                name: None,
+                text: None,
+                edits: Some(pinned),
+                pool: Vec::new(),
+                auto_include: Some(false),
+                unit: None,
+                context: None,
+                remote: false,
+            },
+            &build_opts,
+            &[],
+            None,
+            Some("top.sp"),
+            None,
+            None,
+            &filter,
+            ext_opts,
+        )
+        .unwrap();
+        assert_eq!(after_drift, baseline);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
