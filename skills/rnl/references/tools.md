@@ -93,6 +93,13 @@ manually maintained full-standard copy in this skill.
 
 ## The `rnl` command
 
+For a saved review on `main`, use
+`rnl comments FILE --summary --with-marks --with-context --json-out review.json`.
+For the ordinary records use `rnl comments FILE --json-out records.json`.
+See [review bundles](comments.md#review-bundles) for the fields, output protection
+and the equivalent `commentSummary` options in the runtime. Core 0.7.0 can
+print `rnl comments FILE --summary --json` to stdout.
+
 ### Format 3 manifests
 
 Use Core 0.7.0 or later for these commands. Check `rnl --version` first.
@@ -597,8 +604,100 @@ and the absolute path of the netlist. Add `--minimal` to start with the drawing 
 floating controls. **M** or **Full Viewer** restores the panels.
 
 For a browser panel, open the one-time address on the first line of stdout and
-wait for the page to open. For all three launches, capture the separate private
-line `control: http://127.0.0.1:<PORT>/control token=<TOKEN>` from stdout.
+wait for the page to open. By default, capture the separate private line
+`control: http://127.0.0.1:<PORT>/control token=<TOKEN>` from stdout. On
+`main`, Local and `--serve` can write a [session file](#save-a-viewer-session)
+instead of printing this line.
+
+### Save a Viewer session
+
+Use the helper and Viewer from `main` for the workflows below. Check
+`node scripts/panel.mjs --help` from the skill directory and confirm that
+`list-comments` advertises `withMarks` and `withContext`. An older helper
+may lack `session`, `review` and `sync`. Viewer 0.7.1 lacks the extended
+review and reload receipts. On that release use the original Panel
+[`push`, `exec` and `pull`](#ephemeral-panel-mode-shellpanel-default)
+or the [native control client](#query-the-session-and-run-commands).
+
+Set `SESSION` to a file path in an existing private directory outside the
+project and any served site. It contains a credential. Use a separate path per
+session, restrict access to your account and keep the contents out of logs
+and chat. The writers request mode `0600` on Unix. Choose one launch method.
+
+| Viewer | Command |
+| --- | --- |
+| Local | `rnl-viewer-local --agent-control --session-file "$SESSION" amp.sp` |
+| Desktop in serve mode | `rnl-viewer --serve --agent-control --session-file "$SESSION" amp.sp` |
+| Existing native desktop bridge | `node scripts/panel.mjs session save --session-file "$SESSION" --url "$CONTROL_URL" --check` |
+| New sidebar Panel | `node scripts/panel.mjs push --session-file "$SESSION" --open-browser amp.sp` |
+
+- **Local or serve mode** writes a `control` record, rejects a path inside
+  `--site DIR` and omits the control token from stdout. With `--no-browser`,
+  still open the private one-time page address. On orderly shutdown the
+  server removes the record only if its kind, port and token still match.
+- **Existing control bridge** (Desktop or Local). Set `CONTROL_URL` to the
+  loopback address ending in `/control`. Pass `--url "$CONTROL_URL"`
+  or `--port P`. Put the token in `RNL_CONTROL_TOKEN` or name another
+  environment variable with `--token-env VAR`. The helper rejects `--token`
+  on the command line. `--check` queries health before saving. Check
+  `ready` before issuing commands. Save again after a key rotation.
+- **Panel** writes a `panel` record and prints a redacted ready message.
+  Without `--open-browser`, open the private `url` from the file in the
+  agent's browser panel while the push waits. Wait for the final receipt.
+  Use `sync` to reuse the session. `push --session-file` names an output.
+  Remove helper-created files yourself when finished.
+
+### Review and refresh a live session
+
+Run these examples from the skill directory. Pass `--session-file PATH`
+or set `RNL_VIEWER_SESSION` to the path for discovery. The helper also
+accepts an existing two-line Panel `--url-file PATH`. For a one-off control
+request use `--control-url URL` with the token environment variable above.
+
+```sh
+node scripts/panel.mjs session status --session-file "$SESSION"
+node scripts/panel.mjs exec --session-file "$SESSION" list-comments --arg withMarks=true --arg withContext=true
+node scripts/panel.mjs review --session-file "$SESSION" --json-out review.json
+```
+
+1. **Identify the target.** Status checks `/control/health` for control.
+   For Panel it only validates connection details. Use `exec state` to
+   confirm the open file and circuit. On both transports `exec` converts
+   `true` and `false` for the two review flags to booleans. Control requests
+   default to 120 seconds including HTTP 202 result polling. Set
+   `--timeout SEC` to change the per-request timeout. Panel `review` and
+   `sync` default to 60 seconds per bridge call.
+2. **Collect the displayed level.** `review` requests both [bundle details](comments.md#review-bundles)
+   by default. Use `--no-marks` or `--no-context` to omit either. Filter by
+   `--id`, `--source` or `--layer`. Omit both `--offset` and `--limit` to join
+   all pages. Either option requests a single page. The helper advances by
+   the count returned, rejecting changes in level, host, total or
+   `revision.document_sha256` when available. Without context there is no
+   revision check. Control retries HTTP 429 `too-fast` up to five times,
+   waiting 250 ms between attempts.
+3. **Keep the output separate.** By default the bundle goes to stdout.
+   `--json-out FILE` writes it atomically and prints a receipt including
+   `total`, `returned`, `path` and `bytes`. The helper checks for collisions
+   with the session, pull output and known source paths. For Panel only,
+   `--pull-out FILE` first writes pending changes for one file. Use
+   `--keep` to retain pending state or `--force` only for an intentional
+   overwrite despite a disk conflict. A later review failure does not undo
+   that pull.
+4. **Refresh after saving.** For Panel, use
+   `node scripts/panel.mjs sync --session-file "$SESSION" amp.sp` or replace
+   the filename with `--manifest design.json --entry amp.sp`. Success requires
+   `reloaded: true` and a nonnegative integer `rev`. If `persisted: false`,
+   the view refreshed but IndexedDB did not save the snapshot. For control,
+   use `node scripts/panel.mjs sync --session-file "$SESSION"`. It checks
+   the current file, runs `reload` and verifies an active circuit with no
+   open dialog. An optional filename must match the current entry.
+
+`sync` retries only `busy` and `timeout` (defaults `--retries 2`,
+`--retry-delay 400` in milliseconds). On `pending-comments`, save the
+pending work first. On `stale`, recheck the active session and revision.
+Check the exit status and JSON `ok` before using a result. The helper
+exits with 0 on success for `session`, `review` and `sync`. It returns 1 for
+bridge errors such as `timeout` or `stale` and 2 for argument errors.
 
 ### Query the session and run commands
 
@@ -739,7 +838,7 @@ node <skill-dir>/scripts/panel.mjs pull --url-file /tmp/rnl-panel.url --out /abs
 node <skill-dir>/scripts/panel.mjs push --from-url-file /tmp/rnl-panel.url /abs/path/top.sp
 ```
 
-Use `--url-file` on a **fresh** `push` to save the new session's header lines (mode `0600`), and `--from-url-file` when **re-pushing** to an existing panel tab (without overwriting the file). Whenever `push` targets an existing session (`--from-url-file`, `--port`, `--url`, or `--url-env`), `panel.mjs` redacts `#k=` and `key=` on stdout by default (`{"ok":true,"ready":true,"port":P,"reused":true}`); pass `--redact` to also redact a brand-new `push` without `--url-file`. Delete the temporary URL file once the session ends (or recover the URL from the panel status and pass it via `RNL_PANEL_URL` / `--url-env`). Omit `--url-file` and `--redact` on a fresh `push` to stream the two private header lines directly to stdout, and never echo `#k=KEY` or `RNL_PANEL_KEY` into chat or logs. Set `RNL_VIEWER` to force a specific binary, or run `node <skill-dir>/scripts/panel.mjs --help` for every flag.
+Use `--url-file` on a **fresh** `push` to save the new session's header lines (mode `0600`), and `--from-url-file` when **re-pushing** to an existing panel tab (without overwriting the file). Whenever `push` targets an existing session (`--from-url-file`, `--port`, `--url`, or `--url-env`), `panel.mjs` redacts `#k=` and `key=` on stdout by default (`{"ok":true,"ready":true,"port":P,"reused":true}`); pass `--redact` to also redact a brand-new `push` without `--url-file`. Delete the temporary URL file once the session ends (or recover the URL from the panel status and pass it via `RNL_PANEL_URL` / `--url-env`). Omit `--session-file`, `--url-file` and `--redact` on a fresh `push` to stream the two private header lines directly to stdout, and never echo `#k=KEY` or `RNL_PANEL_KEY` into chat or logs. Set `RNL_VIEWER` to force a specific binary, or run `node <skill-dir>/scripts/panel.mjs --help` for every flag.
 
 **Direct CLI (when Node 18+ is unavailable):** use `--panel-push`, `--panel-pull`, and `--panel-exec` with `rnl-viewer --serve` (desktop/portable, Viewer 0.6.6 or later) or `rnl-viewer-local` (standalone Linux):
 
