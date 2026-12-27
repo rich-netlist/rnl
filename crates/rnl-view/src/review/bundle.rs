@@ -4,6 +4,7 @@ use super::spatial::{reference, scene};
 use super::{summary, Selection};
 use crate::{Comment, CommentMark, Document, Level};
 use rnl_runtime::geom::fmt_num;
+use rnl_runtime::model::quoted;
 use rnl_runtime::numbering::{hex, sha256};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -92,8 +93,49 @@ struct Context<'a> {
 impl<'a> Context<'a> {
     fn new(doc: &'a Document) -> Self {
         let mut objects = HashMap::<usize, HashMap<String, usize>>::new();
+        let mut nets = HashMap::new();
         for (i, o) in doc.objects.iter().enumerate() {
-            objects.entry(o.level).or_default().entry(reference(o)).or_insert(i);
+            let names = objects.entry(o.level).or_default();
+            names.entry(reference(o)).or_insert(i);
+            if o.kind == "net" {
+                nets.insert((o.level, reference(o).to_ascii_lowercase()), i);
+            }
+        }
+        // A named pin's primary reference can differ from the terminal used in an anchor.
+        // Keep explicit terminal references ahead of the physical index fallback.
+        for (i, o) in doc.objects.iter().enumerate() {
+            let Some(pin) = &o.pin else { continue };
+            let owner = &doc.objects[pin.owner];
+            let base = reference(owner);
+            let names = objects.get_mut(&o.level).unwrap();
+            if matches!(owner.kind, "instance" | "bundle") {
+                names.entry(format!("{base}:{}", pin.index + 1)).or_insert(i);
+            }
+            for name in &pin.names {
+                names.entry(format!("{base}::{}", quoted(name))).or_insert(i);
+            }
+        }
+        // Only the host can decide whether a spelling resolves in this level (including
+        // case-sensitive dialects). Match its confirmed targets to the net's display name.
+        let ground = rnl_host_spice::dialect().ground_aliases;
+        for level in &doc.levels {
+            let Some(names) = objects.get_mut(&level.host) else { continue };
+            for target in level.comments.iter().filter_map(|c| c.target.as_deref()) {
+                let Some(net) = target.strip_prefix('&') else { continue };
+                if names.contains_key(target) {
+                    continue;
+                }
+                let matched = nets.get(&(level.host, target.to_ascii_lowercase())).copied().or_else(|| {
+                    if ground.iter().any(|g| g.eq_ignore_ascii_case(net)) {
+                        names.get("&0").copied()
+                    } else {
+                        None
+                    }
+                });
+                if let Some(i) = matched {
+                    names.insert(target.to_string(), i);
+                }
+            }
         }
         Self { doc, objects, lines: HashMap::new(), revision: revision(doc) }
     }
@@ -133,7 +175,7 @@ impl<'a> Context<'a> {
         Some(source)
     }
 
-    fn objects(&mut self, level: &Level, bounds: &HashMap<usize, Bounds>, row: &Value) -> Value {
+    fn objects(&mut self, level: &Level, bounds: &HashMap<usize, Bounds>, row: &Value, c: &Comment) -> Value {
         let mut refs = BTreeMap::new();
         for item in std::iter::once(&row["explicit_anchor"]).chain(
             ["intersects", "encloses", "nearby"].into_iter().flat_map(|key| row[key].as_array().into_iter().flatten()),
@@ -145,11 +187,15 @@ impl<'a> Context<'a> {
         let mut objects = Vec::new();
         for (name, kind) in refs {
             let mut item = json!({"ref":name,"kind":kind,"bounds":null,"at":null});
+            // The runtime has already located the exact terminal, even for reordered symbol pins.
+            // A net's origin is the scene origin, not the location of the net.
+            let anchor = c.origin.filter(|_| c.target.as_deref() == Some(name) && !name.starts_with('&'));
             if let Some(&i) = self.objects.get(&level.host).and_then(|m| m.get(name)) {
                 let object = &self.doc.objects[i];
                 let pin = object.pin.as_ref();
                 let b = bounds.get(&i);
-                let at = pin.and_then(|p| p.at).or_else(|| b.map(|[x, y, r, t]| [(x + r) / 2., (y + t) / 2.]));
+                let at =
+                    pin.and_then(|p| anchor.or(p.at)).or_else(|| b.map(|[x, y, r, t]| [(x + r) / 2., (y + t) / 2.]));
                 item["kind"] = json!(object.kind);
                 item["bounds"] = json!(b);
                 item["at"] = json!(at);
@@ -157,6 +203,8 @@ impl<'a> Context<'a> {
                 if let Some(source) = lines.and_then(|lines| self.source(lines)) {
                     item["source"] = source;
                 }
+            } else if let Some(at) = anchor {
+                item["at"] = json!(at);
             }
             objects.push(item);
         }
@@ -206,7 +254,7 @@ pub fn summary_with(doc: &Document, selection: &[Selection<'_>], options: Summar
             if let (Some(ctx), Some(bounds)) = (&mut context, &bounds) {
                 let path = c.file_index.and_then(|k| doc.files.get(k)).map_or(&c.file, |f| &f.path);
                 paths.insert(path);
-                item["context"] = ctx.objects(s.level, bounds, item);
+                item["context"] = ctx.objects(s.level, bounds, item, c);
             }
         }
         if let Some(ctx) = &context {

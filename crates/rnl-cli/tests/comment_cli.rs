@@ -654,3 +654,42 @@ R1 a b 1k
     assert_eq!(std::fs::read_to_string(d.join("top.sp")).unwrap(), source);
     assert!(!d.join("bad.json").exists());
 }
+
+#[test]
+fn json_out_cannot_replace_an_include_outside_the_entry_directory() {
+    let d = dir("review-outside");
+    std::fs::create_dir(d.join("notes")).unwrap();
+    let source = "* circuit\nR1 a b 1k\n.end\n";
+    std::fs::write(d.join("top.sp"), source).unwrap();
+    std::fs::write(d.join("notes/review.sp"), "* review\n.include ../top.sp\n.end\n").unwrap();
+    let (code, _, err) = rnl(&d, &["comments", "notes/review.sp", "--summary", "--json-out", "top.sp"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--json-out must not overwrite an input file"), "{err}");
+    assert_eq!(std::fs::read_to_string(d.join("top.sp")).unwrap(), source);
+}
+
+#[test]
+fn review_context_locates_a_numbered_terminal_on_a_standard_symbol() {
+    let d = dir("review-standard-pin");
+    std::fs::write(
+        d.join("top.sp"),
+        r##"* circuit
+* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }
+R1 a b 1k
+* @RNL { #R1 @PLACE(10,20) }
+* @RNL(type="comment",id="pin001",anchor="#R1:1",text="pin") {}
+.end
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = rnl(&d, &["comments", "top.sp", "--summary", "--with-context", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let levels: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let row = &levels[0]["comments"][0];
+    assert_eq!(row["explicit_anchor"]["kind"], "terminal");
+    let pin = &row["context"]["objects"][0];
+    assert_eq!(pin["ref"], "#R1:1");
+    assert_eq!(pin["kind"], "pin");
+    assert_eq!(pin["at"], serde_json::json!([10., 22.]));
+    assert_eq!(pin["source"]["text"], "R1 a b 1k");
+}

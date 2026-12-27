@@ -144,3 +144,70 @@ fn revision_hashes_the_whole_reading_but_lists_only_selected_comment_paths() {
         bundle(&document(&SOURCE.replace("1k", "3k")), "parent")["revision"]["document_sha256"]
     );
 }
+
+#[test]
+fn a_pin_can_have_multiple_names_and_a_different_terminal_order() {
+    let doc = document(
+        r##"* custom
+R1 a b 1k
+* @RNL { $S = @DEFINE-SYMBOL { %n=(0,-2) @PIN(terminal=2); %p=(0,2) @PIN(terminal=1) => %alias }; #R1 @SET-SYMBOL $S => @PLACE(10,20) }
+* @RNL(type="comment",id="number",anchor="#R1:1",text="one") {}
+* @RNL(type="comment",id="named1",anchor="#R1::p",text="one") {}
+* @RNL(type="comment",id="alias1",anchor="#R1::alias",text="one") {}
+.end
+"##,
+    );
+    for id in ["number", "named1", "alias1"] {
+        let pin = &bundle(&doc, id)["comments"][0]["context"]["objects"][0];
+        assert_eq!(pin["kind"], "pin", "{id}");
+        assert_eq!(pin["at"], json!([10., 22.]), "{id}");
+        assert_eq!(pin["source"]["text"], "R1 a b 1k");
+    }
+}
+
+#[test]
+fn located_names_and_spice_net_aliases_keep_their_written_references() {
+    let doc = document(
+        r##"* circuit
+R1 a b 1k
+R2 b 0 2k
+R3 0 z 3k
+* @RNL { #R1 @PLACE(10,20); #R2 @PLACE(10,40); #R3 @PLACE(10,60); &b @WIRE {#R1:2 (10,30) #R2:1}; &0 @WIRE {#R2:2 (10,50) #R3:1}; %pos = (100,0) }
+* @RNL(type="comment",id="net001",anchor="&B",text="net") {}
+* @RNL(type="comment",id="gnd001",anchor="&gnd",text="ground") {}
+* @RNL(type="comment",id="pos001",anchor="%pos",text="pos") {}
+.end
+"##,
+    );
+    for (id, name, y) in [("net001", "&B", 30.), ("gnd001", "&gnd", 50.)] {
+        let net = &bundle(&doc, id)["comments"][0]["context"]["objects"][0];
+        assert_eq!(net["ref"], name);
+        assert_eq!(net["at"], json!([10., y]));
+        assert_eq!(net["bounds"], json!([9., y - 10., 11., y + 10.]));
+    }
+    let point = &bundle(&doc, "pos001")["comments"][0]["context"]["objects"][0];
+    assert_eq!(point["at"], json!([100., 0.]));
+    assert!(point["bounds"].is_null());
+}
+
+#[test]
+fn unresolved_spectre_names_do_not_borrow_spice_wire_geometry() {
+    let source = r#"// circuit
+simulator lang=spectre
+R1 (a b) resistor r=1k
+R2 (b 0) resistor r=2k
+R3 (0 z) resistor r=3k
+// @RNL { #R1 @PLACE(10,20); #R2 @PLACE(10,40); #R3 @PLACE(10,60); &b @WIRE {#R1:2 (10,30) #R2:1}; &0 @WIRE {#R2:2 (10,50) #R3:1} }
+// @RNL(type="comment",id="net001",anchor="&B",text="net") {}
+// @RNL(type="comment",id="gnd001",anchor="&gnd",text="ground") {}
+"#;
+    let doc =
+        build("circuit.scs", &MemoryProvider::new().with("circuit.scs", source), &BuildOptions::default()).unwrap();
+    assert_eq!(doc.levels[0].hits.iter().filter(|h| h.kind == "wire").count(), 2);
+    for id in ["net001", "gnd001"] {
+        let row = &bundle(&doc, id)["comments"][0];
+        assert!(row["target"].is_null());
+        let net = &row["context"]["objects"][0];
+        assert!(net["bounds"].is_null() && net["at"].is_null());
+    }
+}

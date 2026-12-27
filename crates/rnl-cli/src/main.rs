@@ -1543,13 +1543,13 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 use rnl_runtime::source::{dirname, join};
                 let same = |p: &Path| same_file::is_same_file(out, p).unwrap_or(false);
                 let base = dirname(&input.entry);
-                let overlaps = doc.files.iter().any(|f| {
-                    let path = join(&base, &f.path);
-                    match input.manifest_provider() {
-                        Some(provider) => provider.physical_local_path(&path).as_deref().is_some_and(same),
-                        None => same(Path::new(&path)),
-                    }
-                });
+                let is_input = |path: &str| match input.manifest_provider() {
+                    Some(provider) => provider.physical_local_path(path).as_deref().is_some_and(same),
+                    None => same(Path::new(path)),
+                };
+                // A relative entry can leave includes outside its directory relative to the working directory.
+                let overlaps = is_input(&input.entry)
+                    || doc.files.iter().any(|f| is_input(&f.path) || is_input(&join(&base, &f.path)));
                 if overlaps || args.manifests.iter().any(|m| !rnl_net::is_http_url(m) && same(Path::new(m))) {
                     return Err(needs("--json-out must not overwrite an input file"));
                 }

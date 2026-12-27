@@ -1000,6 +1000,34 @@ test("cold buildFile with include_std on a subcircuit unit and deep language con
   }
 });
 
+test("review context resolves numbered and named standard pins through the core and Worker", async () => {
+  const worker = startCore();
+  const entry = "/w/pins.sp";
+  const source = `* circuit
+* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }
+R1 a b 1k
+* @RNL { #R1 @PLACE(10,20) }
+* @RNL(type="comment", id="number", anchor="#R1:1", text="pin") {}
+* @RNL(type="comment", id="named1", anchor="#R1::p", text="pin") {}
+.end
+`;
+  try {
+    for (const api of [core, worker]) {
+      const [level] = await api.commentSummary({ entry, files: { [entry]: source } }, { with_context: true });
+      assert.equal(level.comments.length, 2);
+      for (const row of level.comments) {
+        const [pin] = row.context.objects;
+        assert.equal(pin.ref, row.anchor);
+        assert.equal(pin.kind, "pin");
+        assert.deepEqual(pin.at, [10, 22]);
+        assert.equal(pin.source.text, "R1 a b 1k");
+      }
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
 test("review bundles keep compact defaults and validate options through the core and Worker", async () => {
   const worker = startCore();
   const entry = "/w/review.sp";
