@@ -245,6 +245,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#R1,0)"
             },
@@ -269,6 +274,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(#R1,0)"
             },
@@ -314,6 +324,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#R2,0)"
             },
@@ -338,6 +353,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(#R2,0)"
             },
@@ -383,6 +403,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#R1,1)"
             },
@@ -407,6 +432,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(#R1,1)"
             },
@@ -452,6 +482,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#R2,1)"
             },
@@ -476,6 +511,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(#R2,1)"
             },

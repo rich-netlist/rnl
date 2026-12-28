@@ -514,6 +514,7 @@
             "kind": "usage",
             "host": [],
             "definition": "$TAP",
+            "state": "in-effect",
             "attach": {
               "dev": "#R1"
             },
@@ -539,6 +540,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$IO_PORT",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&a"
             },
@@ -590,6 +596,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$IO_PORT",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&b"
             },

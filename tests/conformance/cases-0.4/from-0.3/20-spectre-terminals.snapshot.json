@@ -1819,6 +1819,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "%rp_branch"
             },
@@ -1844,6 +1849,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "%rn_branch"
             },

@@ -478,6 +478,14 @@ export type ObjectView = {
    */
   definition: string | null,
   /**
+   * The package that supplies this usage's definition. Omitted for local definitions.
+   */
+  definition_package?: PackageUse,
+  /**
+   * "in-effect" or "disabled" by effective priority (14.8). Only for usages.
+   */
+  state?: string,
+  /**
    * A usage's roles, each with the id of what it is attached to, or a point; a set role (9.4)
    * with the list of its members, each an id or a point, nested sets followed down, empty when the
    * role is left empty.
@@ -489,6 +497,10 @@ export type ObjectView = {
    * defaults are not among them. Only for a usage that writes some.
    */
   params?: Record<string, string | number | boolean | unknown[]>,
+  /**
+   * Usage parameters with values, including defaults. Use params for writeback.
+   */
+  effective_params?: Record<string, string | number | boolean | unknown[]>,
   /**
    * The style properties the document's records give it (9.3), each as it wins in the style
    * queue (8.3), such as `linecolor`; a package's, such as the standard package's defaults, are

@@ -209,6 +209,22 @@ fn explain_prints_a_line_for_each_usage_and_the_chain_upward() {
 }
 
 #[test]
+fn a_later_priority_disables_an_empty_usage_in_the_view_and_explanation() {
+    let source = r#"* review
+R1 a b 1k
+* @RNL { $D = @DEFINE(roles=["part"]) {}; %u = #R1 @AS $D; %u @PRIORITY("disabled") }
+.end
+"#;
+    let files = MemoryProvider::new().with("review.sp", source);
+    let d = rnl_view::build("review.sp", &files, &BuildOptions::default()).unwrap();
+    assert_eq!(d.levels[0].usages.iter().find(|u| u.id == "%u").unwrap().state, "disabled");
+    let (code, out, _) = rnl(&["explain", &written("review.sp", source), "#R1", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["objects"][0]["usages"][0]["state"], "disabled");
+}
+
+#[test]
 fn explain_gives_json_with_the_chain_in_outer() {
     let (code, out, _) = rnl(&["explain", &netlist(), "#R1", "--json"]);
     assert_eq!(code, 0);

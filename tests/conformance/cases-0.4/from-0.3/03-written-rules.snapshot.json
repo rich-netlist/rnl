@@ -245,8 +245,16 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#R1,1)"
+            },
+            "effective_params": {
+              "gap": 3.0
             },
             "symbol": {
               "value": null,
@@ -268,6 +276,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(#R1,1)::net"
             },
@@ -313,8 +326,16 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#X1,1)"
+            },
+            "effective_params": {
+              "gap": 3.0
             },
             "symbol": {
               "value": null,
@@ -336,6 +357,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(#X1,1)::net"
             },
@@ -584,6 +610,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$IO_PORT",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&p"
             },
@@ -670,6 +701,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$IO_PORT",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&n"
             },
@@ -756,6 +792,11 @@
             "kind": "usage",
             "host": [],
             "definition": "%port_column",
+            "definition_package": {
+              "name": "rnl-std-fill",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "tags": [
                 "@rnl-std-fill.rnl:61:3#1",

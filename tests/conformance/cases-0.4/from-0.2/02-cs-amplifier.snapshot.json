@@ -762,6 +762,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "%o"
             },
@@ -787,6 +792,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -838,6 +848,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$CURRENT_ARROW",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": [
                 0.0,
@@ -867,10 +882,18 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#Vdd,1)"
             },
             "params": {
+              "gap": 1.0
+            },
+            "effective_params": {
               "gap": 1.0
             },
             "symbol": {
@@ -896,6 +919,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -948,10 +976,18 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#Vin,1)"
             },
             "params": {
+              "gap": 1.0
+            },
+            "effective_params": {
               "gap": 1.0
             },
             "symbol": {
@@ -977,6 +1013,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1029,10 +1070,18 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#Vb,1)"
             },
             "params": {
+              "gap": 1.0
+            },
+            "effective_params": {
               "gap": 1.0
             },
             "symbol": {
@@ -1058,6 +1107,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1110,10 +1164,18 @@
             "kind": "usage",
             "host": [],
             "definition": "$SUPPLY_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#M2,2)"
             },
             "params": {
+              "gap": 1.0
+            },
+            "effective_params": {
               "gap": 1.0
             },
             "symbol": {
@@ -1139,6 +1201,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$SUPPLY",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&vdd"
             },
@@ -1191,10 +1258,18 @@
             "kind": "usage",
             "host": [],
             "definition": "$SUPPLY_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#Vdd,0)"
             },
             "params": {
+              "gap": 1.0
+            },
+            "effective_params": {
               "gap": 1.0
             },
             "symbol": {
@@ -1220,6 +1295,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$SUPPLY",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&vdd"
             },

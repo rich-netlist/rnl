@@ -256,7 +256,7 @@
                 "file": 0,
                 "line": 27,
                 "source": "written",
-                "state": "in-effect"
+                "state": "disabled"
               }
             ]
           },
@@ -351,7 +351,7 @@
                 "file": 0,
                 "line": 27,
                 "source": "written",
-                "state": "in-effect"
+                "state": "disabled"
               }
             ]
           },
@@ -463,7 +463,7 @@
                 "file": 0,
                 "line": 27,
                 "source": "written",
-                "state": "in-effect"
+                "state": "disabled"
               },
               {
                 "kind": "usage",
@@ -601,6 +601,7 @@
             "kind": "usage",
             "host": [],
             "definition": "$PAIR_Y",
+            "state": "in-effect",
             "attach": {
               "a": "#R3",
               "b": "#R4"
@@ -624,6 +625,7 @@
             "kind": "usage",
             "host": [],
             "definition": "$ROW",
+            "state": "disabled",
             "attach": {
               "m": [
                 "#R1",
@@ -650,6 +652,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -702,6 +709,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#R1,0)"
             },
@@ -729,6 +741,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(#R1,0)"
             },
@@ -780,6 +797,7 @@
             "kind": "usage",
             "host": [],
             "definition": "$PAIR_Y",
+            "state": "in-effect",
             "attach": {
               "a": "#R3",
               "b": "#R4"

@@ -411,6 +411,14 @@ pub struct ObjectView {
     pub host: Vec<String>,
     /// A usage's definition, such as `$GROUND`, or `%dot` for one a level defines.
     pub definition: Option<String>,
+    /// The package that supplies this usage's definition. Omitted for local definitions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub definition_package: Option<PackageUse>,
+    /// "in-effect" or "disabled" by effective priority (14.8). Only for usages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub state: Option<String>,
     /// A usage's roles, each with the id of what it is attached to, or a point; a set role (9.4)
     /// with the list of its members, each an id or a point, nested sets followed down, empty when the
     /// role is left empty.
@@ -422,6 +430,10 @@ pub struct ObjectView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional, type = "Record<string, string | number | boolean | unknown[]>"))]
     pub params: Option<Map<String, Value>>,
+    /// Usage parameters with values, including defaults. Use params for writeback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "Record<string, string | number | boolean | unknown[]>"))]
+    pub effective_params: Option<Map<String, Value>>,
     /// The style properties the document's records give it (9.3), each as it wins in the style
     /// queue (8.3), such as `linecolor`; a package's, such as the standard package's defaults, are
     /// left out. Only for an object that the document gives some.
@@ -1031,11 +1043,18 @@ fn level_model(
             kind: o.kind.to_string(),
             host: o.host.clone(),
             definition: o.definition.clone(),
+            definition_package: o
+                .definition_package
+                .as_ref()
+                .map(|(name, version)| PackageUse { name: name.clone(), version: version.clone() }),
+            state: (o.kind == "usage").then(|| if o.disabled { "disabled" } else { "in-effect" }.into()),
             attach: o
                 .definition
                 .as_ref()
                 .map(|_| o.attach.iter().map(|(role, a)| (role.clone(), attached(a))).collect()),
             params: (!o.params.is_empty()).then(|| o.params.iter().map(|(n, v)| (n.clone(), lit(v))).collect()),
+            effective_params: (!o.effective_params.is_empty())
+                .then(|| o.effective_params.iter().map(|(n, v)| (n.clone(), lit(v))).collect()),
             style: (!o.own_style.is_empty()).then(|| style(&o.own_style)),
             symbol: Slot::of(o.symbol.as_ref().and_then(symbol_id)),
             at: Slot::of(o.at.map(xy)),

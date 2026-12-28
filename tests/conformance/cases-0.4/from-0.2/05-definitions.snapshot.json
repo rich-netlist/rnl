@@ -1163,9 +1163,13 @@
             "kind": "usage",
             "host": [],
             "definition": "$RC_STAGE",
+            "state": "in-effect",
             "attach": {
               "r": "#R1",
               "c": "#C1"
+            },
+            "effective_params": {
+              "drop": 3.0
             },
             "symbol": {
               "value": null,
@@ -1209,6 +1213,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "@6317"
             },
@@ -1234,11 +1243,15 @@
             "kind": "usage",
             "host": [],
             "definition": "$RC_STAGE",
+            "state": "in-effect",
             "attach": {
               "r": "#R2",
               "c": "#C2"
             },
             "params": {
+              "drop": 2.0
+            },
+            "effective_params": {
               "drop": 2.0
             },
             "symbol": {
@@ -1283,6 +1296,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "@6343"
             },
@@ -1308,11 +1326,15 @@
             "kind": "usage",
             "host": [],
             "definition": "$RC_STAGE",
+            "state": "in-effect",
             "attach": {
               "r": "#R3",
               "c": "#C3"
             },
             "params": {
+              "drop": 0.8
+            },
+            "effective_params": {
               "drop": 0.8
             },
             "symbol": {
@@ -1357,6 +1379,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "@6369"
             },
@@ -1382,6 +1409,7 @@
             "kind": "usage",
             "host": [],
             "definition": "$CHAIN",
+            "state": "in-effect",
             "attach": {
               "source": "#V1",
               "series": [
@@ -1411,6 +1439,7 @@
             "kind": "usage",
             "host": [],
             "definition": "$TP",
+            "state": "in-effect",
             "attach": {
               "p": "#RL:1"
             },
@@ -1437,8 +1466,16 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#C1,1)"
+            },
+            "effective_params": {
+              "gap": 3.0
             },
             "symbol": {
               "value": null,
@@ -1460,6 +1497,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1511,6 +1553,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1562,6 +1609,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1613,6 +1665,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1664,6 +1721,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
