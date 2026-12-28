@@ -554,11 +554,15 @@ pub struct ObjectInfo {
     pub host: Vec<String>,
     /// A usage's definition, such as `$GROUND`; in a 0.4 level, `%dot` for one a level defines.
     pub definition: Option<String>,
+    /// Name and version of the package defining this usage, if any.
+    pub definition_package: Option<(String, String)>,
     /// A usage's roles in order, with what each is attached to.
     pub attach: Vec<(String, Attach)>,
     /// A usage's parameters as the statement that applies it writes them, in the order of the
     /// definition; the definition's defaults are not among them (9.3).
     pub params: Vec<(String, Lit)>,
+    /// Parameters with values after applying the definition's defaults (9.3).
+    pub effective_params: Vec<(String, Lit)>,
     /// The style properties the document's own records give it, each as it wins in the style queue
     /// (8.3); those a package gives, such as the standard package's defaults, are left out.
     pub own_style: Style,
@@ -575,8 +579,7 @@ pub struct ObjectInfo {
     /// The usage whose expansion made a usage (14.8), by its id; none for one that a record of the
     /// level or a rule makes.
     pub parent: Option<String>,
-    /// A usage whose priority, its own or that of the usage it is made in, is "disabled" (14.8):
-    /// its facts are left out of the drawing and the solver's problem.
+    /// Whether the usage's effective priority is "disabled" (14.8).
     pub disabled: bool,
 }
 

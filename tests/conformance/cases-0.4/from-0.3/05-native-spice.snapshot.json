@@ -3542,8 +3542,16 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#V1,1)"
+            },
+            "effective_params": {
+              "gap": 3.0
             },
             "symbol": {
               "value": null,
@@ -3565,6 +3573,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(#V1,1)::net"
             },

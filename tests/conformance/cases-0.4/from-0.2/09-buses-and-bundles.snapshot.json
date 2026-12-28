@@ -1006,6 +1006,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "%t3"
             },
@@ -1031,6 +1036,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "%t2"
             },
@@ -1056,6 +1066,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$JUNCTION",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "%t1"
             },
@@ -1081,6 +1096,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1132,6 +1152,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1183,6 +1208,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1234,6 +1264,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -1285,6 +1320,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },
@@ -2434,6 +2474,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$IO_PORT",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&d"
             },
@@ -2526,6 +2571,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$IO_PORT",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&clk"
             },
@@ -2618,6 +2668,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$IO_PORT",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&q"
             },
@@ -2710,6 +2765,11 @@
             "kind": "usage",
             "host": [],
             "definition": "%port_column",
+            "definition_package": {
+              "name": "rnl-std-fill",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "tags": [
                 "@rnl-std-fill.rnl:61:3#1",
@@ -3534,6 +3594,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(%st,1)"
             },
@@ -3561,6 +3626,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$NET_LABEL",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "pin(%st,1)"
             },
@@ -3612,6 +3682,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$IO_PORT",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&clk"
             },
@@ -3704,6 +3779,11 @@
             "kind": "usage",
             "host": [],
             "definition": "%port_column",
+            "definition_package": {
+              "name": "rnl-std-fill",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "tags": [
                 "@rnl-std-fill.rnl:61:3"

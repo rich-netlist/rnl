@@ -139,3 +139,12 @@ export function unified(core: Core): TrustOrigin {
   core.build({ ...context, entry: "main.sp" });
   return mergeManifests(core, [{ manifest }]).files["main.sp"].trust ?? parsed.trust;
 }
+
+export function usageMetadata(core: Core) {
+  const snapshot = core.snapshot({ entry: "main.sp", parts: { host: true, model: true } });
+  const usage = snapshot.levels[0].model?.objects.find(o => o.kind === "usage");
+  const state: string | undefined = usage?.state;
+  const source: (typeof snapshot.packages)[number] | undefined = usage?.definition_package;
+  const effective: NonNullable<typeof usage>["params"] = usage?.effective_params;
+  return { state, source, effective };
+}

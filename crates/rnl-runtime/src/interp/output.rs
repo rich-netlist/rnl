@@ -405,12 +405,16 @@ impl Interp<'_> {
                 }
                 _ => ("usage", Vec::new()),
             };
-            let (definition, attach) = match self.o(o).clone() {
+            let (definition, definition_package, attach, params, effective_params) = match self.o(o).clone() {
                 ObjData::Usage(u) => {
                     let roles = u.roles.iter().map(|(name, r)| (name.clone(), self.attached(s, *r, ids))).collect();
-                    (Some(self.definition_name(u.definition)), roles)
+                    let unit = self.def(u.definition).def_unit;
+                    let package = (self.units[unit].kind == super::unit::UnitKind::Package)
+                        .then(|| (self.units[unit].pkg_name.clone(), self.pkg_ver(unit)));
+                    let effective = u.params.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect();
+                    (Some(self.definition_name(u.definition)), package, roles, u.given, effective)
                 }
-                _ => (None, Vec::new()),
+                _ => (None, None, Vec::new(), Vec::new(), Vec::new()),
             };
             let sym = self.scenes[s].symbol.get(&o).copied();
             let symbol = sym.map(|sym| SymbolInfo {
@@ -502,12 +506,11 @@ impl Interp<'_> {
                 kind,
                 host,
                 definition,
+                definition_package,
                 attach,
                 own_style: self.own_style_of(s, o),
-                params: match self.o(o) {
-                    ObjData::Usage(u) => u.given.clone(),
-                    _ => Vec::new(),
-                },
+                params,
+                effective_params,
                 symbol,
                 at,
                 orient,
@@ -534,20 +537,19 @@ impl Interp<'_> {
         (out, points)
     }
 
-    /// Where a usage comes from, the usage it is made in, by id, and whether it is disabled, its own
-    /// priority or that of a usage it is made in being "disabled" (14.8); for another object,
-    /// written, none and not.
+    /// Where a usage comes from, its parent and its effective disabled state (14.8).
     fn usage_origin(&self, s: SceneId, o: ObjId, ids: &HashMap<ObjId, String>) -> (UsageOrigin, Option<String>, bool) {
         let ObjData::Usage(u) = self.o(o) else {
             return (UsageOrigin::Written, None, false);
         };
-        let mut disabled = false;
-        let mut at = Some(o);
+        let mut chain = Vec::new();
+        let mut at = u.parent;
         while let Some(a) = at {
-            let u = self.usage(a);
-            disabled |= u.priority == Some(Priority::Disabled);
-            at = u.parent;
+            chain.push(a);
+            at = self.usage(a).parent;
         }
+        chain.reverse();
+        let disabled = self.eff_priority(s, u.priority, &chain, Some(o)) == Priority::Disabled;
         let parent = u.parent.map(|p| self.ref_id(s, p, ids));
         let origin = match &u.site {
             _ if u.parent.is_some() => UsageOrigin::Body,

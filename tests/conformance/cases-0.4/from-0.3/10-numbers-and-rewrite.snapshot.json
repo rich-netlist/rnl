@@ -270,10 +270,18 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND_STUB",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "t": "pin(#R2,1)"
             },
             "params": {
+              "gap": 1.0
+            },
+            "effective_params": {
               "gap": 1.0
             },
             "symbol": {
@@ -299,6 +307,11 @@
             "kind": "usage",
             "host": [],
             "definition": "$GROUND",
+            "definition_package": {
+              "name": "rnl-std-basic",
+              "version": "0.4"
+            },
+            "state": "in-effect",
             "attach": {
               "p": "&0"
             },

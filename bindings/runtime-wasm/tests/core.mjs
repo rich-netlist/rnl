@@ -709,6 +709,39 @@ test("parts ask for a snapshot, through the core and through the Worker", async 
   }
 });
 
+test("snapshot usages separate written parameters from defaults and report effective priority", async () => {
+  const entry = "/w/usage.sp";
+  const source = `* package metadata
+* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="limits", version="1.2") {
+*   $LIMIT = @DEFINE(roles=["part"], parameters=[["max", 5], ["strict", true], "unit"]) {}
+* } }
+R1 a b 1k
+* @RNL { %u = #R1 @AS(max=3) $LIMIT; %u @PRIORITY("disabled") }
+.end
+`;
+  const request = { entry, files: { [entry]: source }, parts: { host: true, model: true } };
+  const worker = startCore();
+  try {
+    const snapshot = core.snapshot(request);
+    assert.deepEqual(await worker.snapshot(request), snapshot);
+    const objects = snapshot.levels[0].model.objects;
+    const u = objects.find(o => o.id === "%u");
+    assert.equal(u.state, "disabled");
+    assert.deepEqual(u.definition_package, { name: "limits", version: "1.2" });
+    assert.deepEqual(u.params, { max: 3 });
+    assert.deepEqual(u.effective_params, { max: 3, strict: true });
+    const part = objects.find(o => o.id === "#R1");
+    assert.equal(part.usages.find(e => e.id === "%u").state, "disabled");
+    for (const key of ["state", "definition_package", "effective_params"]) assert.equal(key in part, false);
+    const unversioned = source.replace(', version="1.2"', "");
+    const next = core.snapshot({ ...request, files: { [entry]: unversioned } });
+    assert.deepEqual(next.levels[0].model.objects.find(o => o.id === "%u").definition_package,
+      { name: "limits", version: "" });
+  } finally {
+    worker.terminate();
+  }
+});
+
 test("the drawings of the objects without a position are kept for a request, through the core and through the Worker", async () => {
   const text = "* some left\n.model nmos nmos\nR1 a b 1k\nC1 b 0 1p\nM1 d g s 0 nmos\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n";
   const request = { entry: "/w/a.sp", files: { "/w/a.sp": text }, primitives: true };
