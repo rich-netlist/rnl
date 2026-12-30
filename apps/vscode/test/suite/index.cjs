@@ -66,7 +66,14 @@ async function siblingTab(uri, open) {
 const tests = {
   async "agent commands, token links and the loopback client reach the Viewer only after opt-in"() {
     const uri = file("proj/sim/agent-view.sp");
-    fs.writeFileSync(uri.fsPath, fs.readFileSync(file("proj/sim/top.sp").fsPath));
+    const top = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    const mark = "@RECTANGLE {(0, 0) (2, 2)}";
+    fs.writeFileSync(uri.fsPath, top.replace(".end", [
+      '* @RNL(type="comment", id="check", anchor="#R1", by="agent", text="Check R1") {',
+      `*   ${mark};`,
+      "* }",
+      ".end",
+    ].join("\n")));
     const api = await extensionApi();
     const state = (target) => vscode.commands.executeCommand("rnl.viewer.state", target);
     const run = (command, args, target) => vscode.commands.executeCommand("rnl.viewer.run", command, args, target);
@@ -141,11 +148,18 @@ const tests = {
       const before = (await post({ state: true })).result;
       assert.ok(before.file.path && before.circuit);
       const review = await post({ command: "list-comments", args: { withMarks: true, withContext: true } });
-      assert.deepEqual(review.result.comments, []);
-      assert.equal(review.result.total, 0);
+      assert.equal(review.result.total, 1);
       assert.equal(review.result.offset, 0);
+      assert.match(review.result.revision?.document_sha256, /^[0-9a-f]{64}$/);
+      assert.equal(review.result.comments.length, 1);
+      const [comment] = review.result.comments;
+      assert.equal(comment.id, "check");
+      assert.ok(Array.isArray(comment.marks) && comment.marks.length > 0);
+      assert.ok(comment.context?.objects.some(object => object.ref === "#R1"));
+      const buildsBefore = api.probes.states.get(uri.fsPath).builds;
       const receipt = await post({ command: "reload" });
       assert.ok(!receipt.waiting && receipt.result !== false);
+      await api.probes.until(uri.fsPath, s => drawn(s) && s.builds > buildsBefore);
       const after = (await post({ state: true })).result;
       assert.equal(after.file.path, before.file.path);
       assert.equal(after.circuit, before.circuit);
