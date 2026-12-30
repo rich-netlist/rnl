@@ -151,7 +151,7 @@ The desktop, local, web and VS Code viewers show and edit the current circuit's 
 
 **While viewing a solved preview**, new comments go into the displayed file's draft. The preview stays open. Save writes the comment with the other source edits. To keep the proposed layout too, choose **Apply Solve Result** before saving. Close the preview first to use a separate comment file. After a preview comment, solve again before using **Save Solved Copy As** so the copy includes the comment.
 
-An agent that shows the netlist in its browser panel with the local viewer ([tools.md](tools.md#the-local-viewer-in-an-agents-browser-panel)) can write a comment from the page, with the agent API of the page, `window.rnlViewer`, when the person is looking at it:
+In a live Viewer session, an agent can comment on the circuit the user is viewing in the native desktop window, the VS Code extension or an [ephemeral browser panel (`?shell=panel`)](tools.md#the-local-viewer-in-an-agents-browser-panel). From the page, use the `window.rnlViewer` API.
 
 ```js
 await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: "#R1", by: "agent" });
@@ -169,7 +169,9 @@ await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: 
   });
   ```
 - Outside a solved preview, the comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: by default the netlist's comment file, named as in *Where they go* (such as `amp.sp.comment.rnl`), which the page makes beside the netlist with the first comment; the person may choose another with *Change…*. `path` in the result names it. Check the returned path and `window.rnlViewer.state().edits.unsaved`. If the Viewer returns `waiting: true`, let the user answer the dialog. On refusal or a null result, check the current document and existing thread before retrying.
-- To answer, resolve or delete on disk, use `rnl comment` on the file; in a live Viewer session, an agent can also call `delete-comment` or `clear-comments` via `window.rnlViewer`, `--control` or `--panel-exec` ([tools.md](tools.md#operating-the-viewer-for-the-user)). With `--reload-on-change` the page rereads an external change when it can do so safely. A preview or pending edits can defer the reload.
+- To answer, resolve or delete on disk, use `rnl comment` on the file. In a [live session](tools.md#operating-the-viewer-for-the-user), use `delete-comment` or `clear-comments` through `window.rnlViewer`, `--control` or `--panel-exec`.
+- **Desktop and VS Code** write comments directly to writable files outside a solved preview. Enable **Reload Changed Files Automatically** to pick up external changes. A preview or pending edits can defer the reload.
+- **Ephemeral Panel** keeps edits pending until you write them to disk with `panel.mjs pull --session-file "$SESSION" --out amp.sp.comment.rnl`. Use the actual comment path. After external edits, [refresh the snapshot](tools.md#review-and-refresh-a-live-session) with `panel.mjs sync --session-file "$SESSION" amp.sp`.
 
 
 ### Sketches and agent inspection

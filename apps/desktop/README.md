@@ -138,18 +138,24 @@ Both show the licence in [`LICENSE.txt`](LICENSE.txt) and install it in the appl
 
 `rnl-viewer --serve [OPTIONS] [FILE]...` serves the web viewer on the loopback address, as the local viewer ([`apps/local`](../local/README.md)) does, with the same server ([`crates/rnl-viewer-serve`](../../crates/rnl-viewer-serve)) and the same security: a one-time address, a key of the session, and only the folders allowed. It makes no window and no WebView: `main()` takes `--serve`, first on the command line, before Tauri starts (`src/serve.rs`).
 
-Use the entry for your installation to start a Viewer for an agent's browser panel.
+On Windows, macOS and standard Linux desktops, use the native desktop window or
+the [VS Code extension](../vscode/README.md) for full local editing. For an
+agent sidebar use the [ephemeral Panel](../../skills/rnl/references/tools.md#ephemeral-panel-mode-shellpanel-default)
+(`?shell=panel`). From the repository root, run
+`node skills/rnl/scripts/panel.mjs push --session-file "$SESSION" top.sp`
+with a private session path. Open the saved URL while the push waits.
 
-| Installation | Command |
-| --- | --- |
-| Windows NSIS or MSI | `rnl-viewer --serve --no-browser --reload-on-change "C:\work\top.sp"` |
-| macOS from the DMG | `"/Applications/RNL Viewer.app/Contents/MacOS/rnl-viewer" --serve --no-browser --reload-on-change /absolute/path/top.sp` |
-| Debian package | `rnl-viewer --serve --no-browser --reload-on-change /absolute/path/top.sp` |
-| Linux AppImage | `./RNL-Viewer-VERSION-linux-x86_64.AppImage --serve --no-browser --reload-on-change /absolute/path/top.sp` |
+The desktop CLI prefix in `rnl-viewer --serve --panel-push --no-browser top.sp`
+dispatches a single Panel job. Use `rnl-viewer --serve --version` to check the
+version on Windows. Persistent `?shell=local` mode remains available for
+compatibility. Reserve that workflow for older enterprise or headless Linux
+with `rnl-viewer-local`.
 
 The Windows installers place the executable in `bin` under the installation folder and add that directory to the current user's PATH. The MSI's **PATH Environment Variable** feature can be turned off in Custom Setup. Uninstall removes the entry. Open a fresh terminal or restart the agent app to pick up the new PATH. For a portable Windows copy or a Mac app dragged to another folder, use the actual executable's full path. On Linux, the desktop executable still needs its system libraries, including WebKitGTK. Use the standalone local Viewer package on an older system or headless Linux server without those libraries.
 
-- **`--no-browser`**: the first line printed is the address, which works once. An agent shows it in its browser panel. Nothing stops the program then but Ctrl-C, or the end of its process.
+The following options describe persistent serve mode.
+
+- **`--no-browser`** prints a private one-time address on the first line. Open it in a browser and stop the process with Ctrl-C when finished.
 - **Without it**: the system's default browser opens the page, and the program stops once the page has said nothing for three minutes.
 - **The other options** include `--port N`, `--reload-on-change`, `--minimal`, `--allow`, `--site` and `--settings`. When `--port` is omitted or `0`, automatic loopback port allocation skips browser-restricted ports (Fetch §2.9 bad-port list, making at most 16 attempts while keeping rejected listeners bound, and failing with an error asking for `--port N` if none is found); an explicit nonzero `--port N` binds that exact port once without silently replacing it. Run `--serve --help` for the full list.
 - **`--agent-control`** enables [shell control](#agent-control-in-the-desktop-window) for the served page.
@@ -172,9 +178,6 @@ loopback port and prints a private line to stdout at startup.
 ```text
 control: http://127.0.0.1:<PORT>/control token=<TOKEN>
 ```
-
-For a served page, start `rnl-viewer --serve --no-browser --agent-control FILE`
-and open the one-time page address first. Use the separate control URL for commands.
 
 ### Connect to an open desktop window
 
@@ -206,18 +209,15 @@ releases it. The Viewer saves neither the bridge state nor the key in
 These examples use the Viewer and [session helper](../../skills/rnl/references/tools.md#save-a-viewer-session)
 from `main`, after Viewer 0.7.1. Run the helper from the repository root.
 Set `SESSION` to a private file path. For an existing **Connect Agent…**
-bridge, put the key in `RNL_CONTROL_TOKEN` or name its environment variable
-with `--token-env VAR`. Keep the key off the command line.
+bridge, set `RNL_CONTROL_TOKEN`. If empty or unset, the helper reads
+`RNL_VIEWER_CONTROL`. Use `--token-env VAR` to read only that variable.
+Keep the key off the command line.
 
 ```sh
 node skills/rnl/scripts/panel.mjs session save --session-file "$SESSION" --url "$CONTROL_URL" --check
 node skills/rnl/scripts/panel.mjs review --session-file "$SESSION" --json-out review.json
 ```
 
-For a served page, start
-`rnl-viewer --serve --agent-control --session-file "$SESSION" amp.sp`
-instead of running `session save`. This [Local option](../local/README.md#shell-control)
-writes the control credential privately and suppresses the control line.
 For the native window, remove the helper's session file when finished.
 
 Desktop uses native `comment_summary` IPC for the same
