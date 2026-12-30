@@ -31,7 +31,7 @@ If you cannot unpack or write files, read the files below as they are; they are 
 - [examples/solver-cascode-mirror.sp]({{site}}skill/rnl/examples/solver-cascode-mirror.sp): a complete file written for a solver: a cascode current mirror with a reference current and a resistive load
 - [examples/solver-pi-follower.sp]({{site}}skill/rnl/examples/solver-pi-follower.sp): a complete file written for a solver: a passive pi filter followed by a source follower
 - [examples/solver-sampler-inverter.sp]({{site}}skill/rnl/examples/solver-sampler-inverter.sp): a complete file written for a solver: a transmission-gate sampler followed by an inverter
-- [scripts/panel.mjs]({{site}}skill/rnl/scripts/panel.mjs): optional zero-dependency Node 18+ helper for ephemeral `?shell=panel` sessions (locates or SHA-256-verifies RNL Viewer 0.6.6+ and wraps `push`, `exec` and `pull`)
+- [scripts/panel.mjs]({{site}}skill/rnl/scripts/panel.mjs): optional zero-dependency Node 18+ helper for ephemeral `?shell=panel` sessions (`push`, `exec`, `pull`) and unified review sessions (`session`, `review`, `sync`) across desktop, VS Code and panel targets (locates or SHA-256-verifies RNL Viewer 0.6.6+)
 - [LICENSE.md]({{site}}skill/rnl/LICENSE.md): the licences of what the package holds (MIT, CC-BY-4.0, CC0-1.0)
 
 ## Check and draw what you write
@@ -39,8 +39,8 @@ If you cannot unpack or write files, read the files below as they are; they are 
 - The `rnl` command: download the archive for Windows, Linux or macOS from the latest core release ({{github}}/releases/latest), or build it from source (Rust 1.89 or later): `git clone {{github}}`, then `cargo build --locked --release -p rnl-cli`; `rnl check FILE` prints the diagnostics and exits 1 on errors or violations, `rnl render FILE -o DIR` writes an SVG for each drawing level. Pass `--include-std` to add `rnl-std-all` on a plain netlist (off by default on the CLI, on by default in the viewers; explicit netlist declarations take precedence).
 - The npm package `@rich-netlist/runtime` (`npm i @rich-netlist/runtime`, Node 18 or later): the same core as WebAssembly (pass `include_std: true` to match the viewers' default standard-package setting on a plain netlist); a complete checker script is in references/tools.md.
 - The web viewer, for a person with a browser: {{site}}viewer/
-- The desktop viewer for Windows, Linux and macOS (also supports `--serve` for long-lived browser panels, `--panel-push` / `--panel-pull` / `--panel-exec` for ephemeral offline-capable `?shell=panel` harness panels, and `--agent-control` for shell commands): the newest `viewer-v…` release at {{github}}/releases
-- The VS Code extension (`RNL-Viewer-…-vscode.vsix`, universal with public packages bundled): attached to the newest `viewer-v…` release at {{github}}/releases; see references/tools.md for URI opening and agent control
+- The desktop viewer for Windows, Linux and macOS (supports File › Connect Agent… and `--agent-control` via the `/control` bridge, plus `--panel-push` / `--panel-pull` / `--panel-exec` for ephemeral offline-capable `?shell=panel` sidebars; use standalone `rnl-viewer-local` on older enterprise or headless Linux): the newest `viewer-v…` release at {{github}}/releases
+- The VS Code extension (`RNL-Viewer-…-vscode.vsix`, universal with public packages bundled): attached to the newest `viewer-v…` release at {{github}}/releases; shares the same `/control` bridge as the desktop viewer (RNL: Start Agent Control); see references/tools.md for URI opening and agent control
 
 ## The language and the packages
 
