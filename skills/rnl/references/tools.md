@@ -8,7 +8,7 @@ Choose a checker or renderer for validation, and a viewer when the user wants to
 | Node 18 or later and a network | the npm package `@rich-netlist/runtime` | the same core as WebAssembly: a Document with diagnostics and an SVG for each level |
 | a person with a browser | the web viewer <https://rich-netlist.github.io/rnl/viewer/> | the drawing, the text and the problems list, with nothing to install |
 | Windows, Linux or macOS with a desktop session | the [desktop viewer downloads](https://rich-netlist.github.io/rnl/en/tools.html#desktop) | the same page in an app that reads local files, edits/saves text and solves as a preview; an agent can launch it with the netlist path |
-| an agent app with a browser panel | the [Viewer in serve mode](#the-local-viewer-in-an-agents-browser-panel) | the same page in the panel, reading the netlist from disk by its path and drawing it again when it changes |
+| an agent app with a browser panel | the [ephemeral Panel](#the-local-viewer-in-an-agents-browser-panel) | review a snapshot beside the chat and refresh it with `sync` after edits |
 | VS Code `1.90.0` or newer (or a compatible editor) | the [VS Code viewer](#the-vs-code-viewer) | the same page beside the netlist editor from the universal VSIX in the `viewer-v*` release |
 
 The CLI and npm package share a `core-vX.Y.Z` release. The language and Viewer have separate versions. For this guide use [Core 0.7.0](https://github.com/rich-netlist/rnl/releases/tag/core-v0.7.0), [Viewer 0.7.1](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.7.1) and [RNL 0.4 revision 4](https://github.com/rich-netlist/rnl/blob/spec-0.4-r4/spec/rnl-0.4.md). Check `rnl --version` and the Viewer's **Help › About RNL Viewer** when comparing results.
@@ -501,8 +501,8 @@ or generate a netlist does not require installing an application.
      `public-packages/` beside the `.exe`). It does not modify `PATH`; call it by
      full path or set `RNL_VIEWER` for `scripts/panel.mjs`.
    - **Linux x86_64:**
-     - **Standalone local viewer (no WebKitGTK or root; works for sidebar panels and older/headless Linux):**
-       verify `rnl-viewer-local-<VER>-linux-x86_64-with-packages.tar.gz` with
+     - **Standalone local viewer for older enterprise or headless Linux** (no WebKitGTK or root required).
+       Verify `rnl-viewer-local-<VER>-linux-x86_64-with-packages.tar.gz` with
        `sha256sum --check -`, then run `tar -xzf` (keep `public-packages/` beside
        `rnl-viewer-local`). It does not modify `PATH`; call it by full path or set
        `RNL_VIEWER`.
@@ -593,21 +593,19 @@ releases the port. Request fresh connection details after a restart.
 
 ### Launch with control enabled
 
-| Session | Launch |
+Choose the surface where the user wants to work.
+
+| Surface | How to connect |
 | --- | --- |
-| Desktop window | `rnl-viewer --agent-control [FILE]` |
-| Desktop Viewer in a browser panel | `rnl-viewer --serve --no-browser --agent-control FILE` |
-| Standalone local Viewer in a browser panel | `rnl-viewer-local --no-browser --agent-control FILE` |
+| Native desktop | Choose **File › Connect Agent…** on `main`, or launch `rnl-viewer --agent-control [FILE]`. Use the private control URL and key from the dialog or the startup line `control: URL token=TOKEN`. |
+| [VS Code](#the-vs-code-viewer) | In a trusted workspace, run **RNL: Start Agent Control**, open the Viewer tab and start a new integrated terminal. |
+| Agent browser sidebar | [Push a snapshot](#ephemeral-panel-mode-shellpanel-default) to `?shell=panel`. The sidebar uses short-lived Panel jobs. |
 
-Use the [executable for the installation](#the-local-viewer-in-an-agents-browser-panel)
-and the absolute path of the netlist. Add `--minimal` to start with the drawing and
-floating controls. **M** or **Full Viewer** restores the panels.
+For the desktop, pass the absolute netlist path. Add `--minimal` to show just the
+drawing and floating controls. **M** or **Full Viewer** restores the panels.
 
-For a browser panel, open the one-time address on the first line of stdout and
-wait for the page to open. By default, capture the separate private line
-`control: http://127.0.0.1:<PORT>/control token=<TOKEN>` from stdout. On
-`main`, Local and `--serve` can write a [session file](#save-a-viewer-session)
-instead of printing this line.
+Reserve `rnl-viewer-local` in persistent browser mode for older enterprise
+Linux (CentOS 7, RHEL 8 or 9) and headless Linux servers via `ssh -L`.
 
 ### Save a Viewer session
 
@@ -626,26 +624,28 @@ and chat. The writers request mode `0600` on Unix. Choose one launch method.
 
 | Viewer | Command |
 | --- | --- |
-| Local | `rnl-viewer-local --agent-control --session-file "$SESSION" amp.sp` |
-| Desktop in serve mode | `rnl-viewer --serve --agent-control --session-file "$SESSION" amp.sp` |
-| Existing native desktop bridge | `node scripts/panel.mjs session save --session-file "$SESSION" --url "$CONTROL_URL" --check` |
-| New sidebar Panel | `node scripts/panel.mjs push --session-file "$SESSION" amp.sp` |
+| Native desktop bridge | `node scripts/panel.mjs session save --session-file "$SESSION" --url "$CONTROL_URL" --check` |
+| VS Code integrated terminal | `node scripts/panel.mjs session save --session-file "$SESSION" --url "$RNL_VIEWER_CONTROL_URL" --check` |
+| Agent browser sidebar | `node scripts/panel.mjs push --session-file "$SESSION" amp.sp` |
 
-- **Local or serve mode** writes a `control` record, rejects a path inside
-  `--site DIR` and omits the control token from stdout. With `--no-browser`,
-  still open the private one-time page address. On orderly shutdown the
-  server removes the record only if its kind, port and token still match.
-- **Existing control bridge** (Desktop or Local). Set `CONTROL_URL` to the
-  loopback address ending in `/control`. Pass `--url "$CONTROL_URL"`
-  or `--port P`. Put the token in `RNL_CONTROL_TOKEN` or name another
-  environment variable with `--token-env VAR`. The helper rejects `--token`
-  on the command line. `--check` queries health before saving. Check
-  `ready` before issuing commands. Save again after a key rotation.
+- **Desktop and VS Code** share the `/control` bridge. Set `CONTROL_URL` to the desktop
+  URL ending in `/control` or pass the URL from the new VS Code terminal explicitly.
+  The helper reads `RNL_CONTROL_TOKEN` first, then `RNL_VIEWER_CONTROL` if empty or unset.
+  To select only the VS Code credential, pass `--token-env RNL_VIEWER_CONTROL`.
+  An explicit variable has no fallback. Never paste the key into command arguments.
+  `--check` queries health before saving. Check `ready` before issuing commands and
+  save again after rotation.
 - **Panel** writes a `panel` record and prints a redacted ready message.
   Read `url` from the private session file and open it in the
   agent's browser panel while the push waits. Wait for the final receipt.
   Use `sync` to reuse the session. `push --session-file` names an output.
-  Remove helper-created files yourself when finished.
+
+Remove helper-created files yourself when finished.
+
+For older enterprise or headless Linux only, run
+`rnl-viewer-local --agent-control --session-file "$SESSION" amp.sp`.
+The server writes a private control record outside `--site` and removes it
+on orderly shutdown if it still belongs to this session.
 
 ### Review and refresh a live session
 
@@ -789,19 +789,24 @@ A web app that opens or embeds the Viewer can also use the
 
 ## The local viewer in an agent's browser panel
 
-An agent app with a browser panel can show a netlist's schematic beside the chat
-using a loopback server on `127.0.0.1`. For a one-off image, use `rnl render`.
+Use only the [ephemeral panel](#ephemeral-panel-mode-shellpanel-default)
+(`?shell=panel`) for an agent browser sidebar. It displays a snapshot and
+stays usable offline between jobs, including for netlists in hidden worktrees.
+Use `rnl render` for a one-off image.
 
-**Which mode to pick (default rule):**
-
-- **Default: use ephemeral panel mode (`?shell=panel`)** (`--panel-push` / `--panel-exec` / `--panel-pull`, **Viewer 0.6.6 or later**). Always start here when you are unsure whether the agent host reaps background processes between turns, when the user only needs to view/review/sketch in the panel, or when the netlist lives inside a dot-prefixed scratch or worktree folder (such as `.claude/` or a hidden session directory, which `--serve` rejects with HTTP 403).
-- **Alternative: use long-lived serve mode (`?shell=local`)** (`--serve --no-browser --reload-on-change`, Viewer 0.6.5 or later) **only** when the host is confirmed to keep background processes alive across turns, the file is outside any dot-prefixed hidden folder, and you want automatic reload on every disk save.
+On Windows, macOS and standard Linux desktops, use the native window or
+[VS Code extension](#the-vs-code-viewer) for full local editing. Do not start
+a persistent `?shell=local` server for a sidebar. Reserve that mode for older
+enterprise Linux or headless Linux via `ssh -L`. An iframe such as VS Code
+Simple Browser cannot display the loopback page. Use the extension there.
 
 **Before launching — check or install the binary safely:**
 
-If no compatible viewer is installed (`>= 0.6.6` for `?shell=panel`, `>= 0.6.5` for `--serve`), ask for authorization first, then either run `node <skill-dir>/scripts/panel.mjs push --install ...` (Windows x64 / Linux x64, caches a portable archive without changing `PATH`) or follow [Installing and launching the desktop viewer](#installing-and-launching-the-desktop-viewer) (required when Node 18+ is unavailable, on macOS, or when the user wants the full desktop app with `rnl-viewer` on `PATH`). Note that Linux x86_64 can also use the standalone `rnl-viewer-local` package instead of the full desktop app.
+If no compatible viewer is installed (Viewer 0.6.6 or later for `?shell=panel`), ask for authorization first, then either run `node <skill-dir>/scripts/panel.mjs push --install ...` (Windows x64 / Linux x64, caches a portable archive without changing `PATH`) or follow [Installing and launching the desktop viewer](#installing-and-launching-the-desktop-viewer) (required when Node 18+ is unavailable, on macOS, or when the user wants the full desktop app with `rnl-viewer` on `PATH`).
 
-| Installation | Prefix for `--panel-*` / serve commands |
+The desktop executable uses `--serve` to dispatch each short-lived `--panel-*` job.
+
+| Installation | Command prefix for `--panel-*` |
 | --- | --- |
 | Windows NSIS or MSI | `rnl-viewer --serve` (`%LOCALAPPDATA%\RNL Viewer\bin\rnl-viewer.exe`) |
 | Windows portable ZIP | `"C:\path\to\RNL-Viewer-VERSION-windows-x64.exe" --serve` |
@@ -971,40 +976,6 @@ Use the returned `mountId` and `logicalPath` values for changes.
 | `set-redirect` | Pass `mountId`, referring `logicalPath`, `kind` (`include`, `package` or `subckt`), `match` and target `to` in that scope. To clear this override, pass `clear=true` in place of `to`. |
 | `library-remove` | Pass `mountId` and `logicalPath` to exclude one file. Omitting `logicalPath` removes the entire mount or clears the session. Confirm that scope before acting. |
 
-### Alternative: long-lived serve mode (`?shell=local`)
-
-Use this only when the host is confirmed to keep background processes alive
-across turns, the file is **not** inside a dot-prefixed hidden folder (such as
-`.claude/` or a hidden session/scratch folder, which `--serve` rejects with HTTP 403 — copy it to
-a normal folder or use `--panel-push` instead), and you want automatic reload on
-every disk change. Requires RNL Viewer 0.6.5 or later.
-
-1. **Start it once in the background** on the absolute path of the entry file,
-   using the binary prefix from the table above (for example
-   `rnl-viewer --serve --no-browser --reload-on-change "C:\work\top.sp"`, or
-   `rnl-viewer-local --no-browser --reload-on-change /absolute/path/top.sp`).
-   With `--no-browser` it opens no window and prints the one-time start address
-   `http://127.0.0.1:PORT/__start?t=TOKEN` on the **first line** alone (followed
-   by the page's own address and process id). `--reload-on-change` (from 0.6.5
-   on) turns on **File › Reload Changed Files Automatically** for that run
-   without saving it, redrawing when a file changes on disk while keeping level,
-   zoom and selection (unless a preview is open or the page has unsaved edits).
-2. **Open that address in the browser panel.** It redirects to
-   `http://127.0.0.1:PORT/?shell=local` and keeps the session key in that tab.
-   Never open the `__start` address a second time.
-3. **After changing the netlist**, let `--reload-on-change` refresh it or press
-   `F5`. Keep the same server running rather than starting another per look.
-4. **Stop it when the work is done** by its process id (or `Ctrl-C`), so
-   background processes do not pile up.
-
-The page shows the comments of the netlist too, and an agent can write one from it
-([comments.md](comments.md#in-the-viewers)).
-
-A panel that shows pages in an `iframe`, such as VS Code's Simple Browser, shows
-nothing: the page may not be framed. The page fits a panel 380 pixels wide and
-more; a narrow one shows the drawing and the side panel as two pages, switched at
-the bottom.
-
 ## The VS Code viewer
 
 Viewer 0.7.1 includes `RNL-Viewer-0.7.1-vscode.vsix` for VS Code 1.90 or newer and compatible editors. The universal extension bundles the four pinned public packages for offline use. Download the `.vsix` and verify it against `SHA256SUMS.txt`, then run **Extensions: Install from VSIX…** in VS Code or use the command below. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
@@ -1014,6 +985,17 @@ code --install-extension "RNL-Viewer-0.7.1-vscode.vsix"
 ```
 
 Format 2 library manifests (`rnl.lib.json`, `<name>.rnl.lib.json`, or `rnl-library.json`) open via **Open in Viewer** without altering the default JSON editor. In a trusted workspace, run **RNL: Start Agent Control**, open a Viewer tab and start a new integrated terminal. The terminal receives `RNL_VIEWER_CONTROL_URL` and `RNL_VIEWER_CONTROL`. Keep the token private. **RNL: Stop Agent Control** ends the session.
+
+On `main` after Viewer 0.7.1, the extension shares the desktop bridge's
+`GET /control/health` and `HEAD /control/health` checks and `Authorization: Bearer <TOKEN>`
+authentication. Use [session save](#save-a-viewer-session), or pass the URL
+explicitly to `exec`, `review` and `sync` in the new terminal. For example:
+
+```sh
+node scripts/panel.mjs review --control-url "$RNL_VIEWER_CONTROL_URL" --token-env RNL_VIEWER_CONTROL
+```
+
+The helper never selects a target from `RNL_VIEWER_CONTROL_URL` automatically.
 
 If the RNL Viewer extension is installed, an agent or application can open a netlist beside the current editor with the editor's URI handler. Use `vscode://rich-netlist.rnl-viewer/open?file=...` in VS Code, or the corresponding URI scheme of the editor that hosts the extension. Percent-encode the entire absolute path as the `file` value. For example, `/work/circuit/top.sp` becomes `vscode://rich-netlist.rnl-viewer/open?file=%2Fwork%2Fcircuit%2Ftop.sp`.
 

@@ -32,21 +32,25 @@ The session advertises `capabilities.network`. Network access defaults to off. T
 
 ## In an agent's browser panel
 
-The standalone package is for Linux, including older machines and headless servers. On Windows, macOS and Linux desktops, use [RNL Viewer in serve mode](../desktop/README.md#serve-mode).
+On Windows, macOS and standard Linux desktops, use the [native desktop window](../desktop/README.md#agent-control-in-the-desktop-window)
+or [VS Code extension](../vscode/README.md) for editing. For an agent sidebar,
+use the [ephemeral Panel](../../skills/rnl/references/tools.md#ephemeral-panel-mode-shellpanel-default)
+(`?shell=panel`). Run `node skills/rnl/scripts/panel.mjs push --session-file "$SESSION" top.sp`
+from the repository root and open the private URL while the push waits.
+The snapshot remains available after the job ends. An iframe such as VS Code
+Simple Browser cannot display the loopback page. Use the extension instead.
 
-An agent that writes or changes a netlist can show its schematic in the browser panel of the app it runs in:
+### Persistent browser access on Linux
 
-1. Start the program in the background on the file: `rnl-viewer-local --no-browser FILE`. The **first line** it prints is the address, which works once, alone: `http://127.0.0.1:PORT/__start?t=TOKEN`.
-2. Open that address in the panel. The program goes on to the page's own address, `http://127.0.0.1:PORT/?shell=local`, and the page keeps the key of the session in the tab's own storage.
-3. After the file changes, the page notes it (F5 reads it again). To read the page again, **reload the same tab**, or open the page's own address in it; never the first address, which has been used (the program then says so, and names the page's own address). A new tab, or a panel that was closed, has no key: start the program again.
-
-With `--no-browser` the program keeps running while the panel is hidden or in the background, where a browser slows the page's timers: the three-minute stop is only for a browser the program started itself. Stop it when it is no longer wanted: the text after the first line gives its process id, to end it with. An agent reuses the program it started, with the page's own address, rather than starting another for each look.
-
-The page is not to be framed (`frame-ancestors 'none'`, below), so a panel that shows pages in an `iframe`, such as VS Code's Simple Browser, shows nothing: such a panel is not supported. Use the VS Code extension instead.
+Reserve `rnl-viewer-local` in persistent mode (`?shell=local`) for older
+enterprise Linux (CentOS 7, RHEL 8 or 9) without desktop Viewer libraries and
+headless Linux servers via `ssh -L`. With `--no-browser`, open the one-time
+address printed on the first line in a browser. Reload the same tab to reuse
+its private session. F5 reads file changes. Stop the process when finished.
 
 ### Shell control
 
-Start `rnl-viewer-local --no-browser --agent-control FILE` to use a browser panel and control it from a shell.
+On these Linux systems, start `rnl-viewer-local --no-browser --agent-control FILE` to control the browser page from a shell.
 Add `--minimal` to start with the drawing and floating controls. Open the one-time page address and wait for
 the page to be ready. Use the address from `control: URL token=TOKEN` on stdout as `$URL` below, with
 the token in the client's `RNL_VIEWER_CONTROL` environment variable.

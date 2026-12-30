@@ -151,7 +151,7 @@ The desktop, local, web and VS Code viewers show and edit the current circuit's 
 
 **While viewing a solved preview**, new comments go into the displayed file's draft. The preview stays open. Save writes the comment with the other source edits. To keep the proposed layout too, choose **Apply Solve Result** before saving. Close the preview first to use a separate comment file. After a preview comment, solve again before using **Save Solved Copy As** so the copy includes the comment.
 
-An agent that shows the netlist in its browser panel with the local viewer ([tools.md](tools.md#the-local-viewer-in-an-agents-browser-panel)) can write a comment from the page, with the agent API of the page, `window.rnlViewer`, when the person is looking at it:
+An agent that shows the netlist in an [ephemeral browser panel (`?shell=panel`)](tools.md#the-local-viewer-in-an-agents-browser-panel) can write a comment from the page, with the agent API of the page, `window.rnlViewer`, when the person is looking at it:
 
 ```js
 await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: "#R1", by: "agent" });

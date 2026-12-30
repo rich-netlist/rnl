@@ -568,14 +568,14 @@ A command of the menus may take arguments from an agent in place of what it asks
 [version 1 `command` messages](../web/README.md#running-viewer-commands-over-postmessage)
 on its opt-in opener and embed connections. That protocol lists the commands each connection accepts.
 
-**Shell access.** Viewer 0.7.1 supports launching the desktop window, Local or
-desktop serve mode with `--agent-control`. The program prints
-`control: http://127.0.0.1:<PORT>/control token=<TOKEN>` to stdout.
-On `main`, Local and desktop serve mode can instead deliver the token in a
-[private session file](../local/README.md#shell-control).
-A person can also [connect an open desktop window](../desktop/README.md#connect-to-an-open-desktop-window).
-The native desktop menu, health endpoint and Bearer authentication are planned
-for the next Viewer release and are absent from 0.7.1.
+**Shell access.** The native desktop window, Local and the [VS Code extension](../vscode/README.md)
+share the `/control` protocol. Launch Desktop or Local with `--agent-control`
+to receive the private `control: http://127.0.0.1:<PORT>/control token=<TOKEN>`
+line on stdout. On `main`, you can also [connect an open desktop window](../desktop/README.md#connect-to-an-open-desktop-window).
+Local and desktop serve mode can write a [private session file](../local/README.md#shell-control).
+In VS Code run **RNL: Start Agent Control** and open a new integrated terminal.
+Pass `RNL_VIEWER_CONTROL_URL` explicitly to the [session helper](../../skills/rnl/references/tools.md#save-a-viewer-session).
+It can read the extension's `RNL_VIEWER_CONTROL` credential directly.
 
 **Private dialog.** The desktop `connect-agent` command is marked `agent: "person"`.
 Calling it through `run` returns `reason: "refused"`. While **Connect Agent** is open,
@@ -583,10 +583,11 @@ Calling it through `run` returns `reason: "refused"`. While **Connect Agent** is
 Interactive commands return `reason: "busy"` until the dialog closes. State, command
 discovery and health checks remain available.
 
-**HTTP control protocol.** Authenticate every request, including health checks and
-result lookups. Use `X-RNL-Control: <TOKEN>` for compatibility with 0.7.1.
-On `main`, `Authorization: Bearer <TOKEN>` also works. The Bearer scheme is
-case-insensitive and the token is case-sensitive. Send one credential. On
+**HTTP control protocol.** On `main` after Viewer 0.7.1, Desktop, Local and VS Code
+support authenticated `GET /control/health` and `HEAD /control/health` and `Authorization: Bearer <TOKEN>`.
+Authenticate every request, including result lookups. Use `X-RNL-Control: <TOKEN>`
+for compatibility with 0.7.1, which lacks health checks and Bearer authentication.
+The Bearer scheme is case-insensitive and the token is case-sensitive. Send one credential. On
 these builds, if either header is repeated or both are present, all values
 must supply the same valid token.
 Missing, invalid or conflicting credentials return HTTP 403.

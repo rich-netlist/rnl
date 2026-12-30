@@ -725,13 +725,18 @@ function readSession(file) {
   throw new Error("Invalid session record");
 }
 
+function controlToken(name) {
+  if (name !== undefined) return process.env[name];
+  return process.env.RNL_CONTROL_TOKEN || process.env.RNL_VIEWER_CONTROL;
+}
+
 function discover(opts) {
   const direct = opts.url || opts.urlEnv || opts.port != null;
   const file = opts.sessionFile || opts.urlFile || opts.fromUrlFile;
   if ([opts.sessionFile, opts.urlFile, opts.fromUrlFile].filter(Boolean).length > 1) throw new Error("Choose one session file");
   if (opts.controlUrl) {
     if (file || direct) throw new Error("Choose one session target");
-    return controlSession(opts.controlUrl, process.env[opts.tokenEnv || "RNL_CONTROL_TOKEN"]);
+    return controlSession(opts.controlUrl, controlToken(opts.tokenEnv));
   }
   if (file || (!direct && process.env.RNL_VIEWER_SESSION)) {
     const session = readSession(file || process.env.RNL_VIEWER_SESSION);
@@ -864,7 +869,7 @@ async function runSession([action, ...argv]) {
     if (!opts.sessionFile || Boolean(opts.url || opts.controlUrl) === Boolean(opts.port) || opts.urlFile || opts.urlEnv || opts.keyEnv || (opts.url && opts.controlUrl)) {
       throw new Error("Use --session-file with either --url or --port");
     }
-    session = controlSession(opts.url || opts.controlUrl || "http://127.0.0.1:" + opts.port, process.env[opts.tokenEnv || "RNL_CONTROL_TOKEN"]);
+    session = controlSession(opts.url || opts.controlUrl || "http://127.0.0.1:" + opts.port, controlToken(opts.tokenEnv));
   } else session = discover(opts);
   const result = { ok: true, op: "session " + action, kind: session.kind, port: session.port };
   if (session.kind === "panel") requirePanel(session);
@@ -1164,7 +1169,10 @@ Commands:
          [--source FILE] [--offset N] [--limit N] [--pull-out FILE [--force] [--keep]] [--json-out FILE]
   sync [session options] [FILE | --manifest PATH [--entry NAME]] [--retries N] [--retry-delay MS]
       Session options: --session-file PATH, --url-file PATH, or --control-url URL
-      with --token-env VAR (default RNL_CONTROL_TOKEN). Use --timeout SEC to bound a request.
+      with optional --token-env VAR. Use --timeout SEC to bound a request.
+      By default, read RNL_CONTROL_TOKEN, then RNL_VIEWER_CONTROL if empty or unset.
+      With --token-env VAR, read only VAR. In VS Code, pass RNL_VIEWER_CONTROL_URL explicitly
+      via --url for session save or --control-url for a direct request.
       Push can write a private --session-file PATH. Exec can use either session kind.
   exec [options] COMMAND [--arg K=V]... [--json K=JSON]...
       Run a panel command (auto-promotes known numeric/array --arg keys to --json).

@@ -327,6 +327,32 @@ async function bridge(t, handle) {
   return "http://localhost:" + server.address().port;
 }
 
+test("VS Code credentials work with explicit control targets and never select one", async t => {
+  const session = path.join(folder(t), "session.json");
+  const url = await bridge(t, (route, body) => {
+    if (route === "/control/health") return { ok: true, ready: true };
+    if (body.state) return { ok: true, result: { file: { path: "top.sp" }, circuit: "top" } };
+    if (body.command === "list-comments") return { ok: true, result: { total: 0, comments: [], offset: 0 } };
+    return { ok: true, result: body.command };
+  });
+  const env = { RNL_CONTROL_TOKEN: undefined, RNL_VIEWER_CONTROL: secret, RNL_VIEWER_CONTROL_URL: url };
+  const save = ["session", "save", "--session-file", session, "--url", url, "--check"];
+  const status = ["session", "status", "--control-url", url];
+  assert.equal((await cli(save, env)).ready, true);
+  assert.equal((await cli(["exec", "fit", "--control-url", url], env)).result, "fit");
+  assert.equal((await cli(["review", "--control-url", url], env)).returned, 0);
+  assert.equal((await cli(["sync", "--control-url", url], env)).reloaded, true);
+  assert.equal((await cli(status, { ...env, RNL_CONTROL_TOKEN: "" })).ready, true);
+  assert.equal((await cli(["session", "status"], { ...env, RNL_PANEL_KEY: "" })).ok, false);
+  for (const args of [save, status]) {
+    assert.equal((await cli(args, { ...env, RNL_CONTROL_TOKEN: secret, RNL_VIEWER_CONTROL: "other" })).ready, true);
+    for (const CUSTOM of ["", undefined]) {
+      const result = await cli([...args, "--token-env", "CUSTOM"], { ...env, RNL_CONTROL_TOKEN: secret, CUSTOM });
+      assert.equal(result.ok, false);
+    }
+  }
+});
+
 test("private session save, discovery, health, control exec polling and reload", async t => {
   const file = path.join(folder(t), "session.json");
   const calls = [];
