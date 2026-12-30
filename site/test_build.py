@@ -350,8 +350,15 @@ class ReleaseDownloads(unittest.TestCase):
                             self.assertIn(f"viewer-v{version}/RNL-Viewer-{version}-vscode.vsix", html)
                             self.assertIn("apps/vscode/README.md", html)
                         if serve:
-                            self.assertIn("apps/desktop/README.md#serve-mode", html)
-                            self.assertIn("apps/desktop/README.md#agent-control-in-the-desktop-window", html)
+                            serve_block = html.split('id="serve"', 1)[1].split("</section>", 1)[0]
+                            self.assertIn("apps/desktop/README.md#agent-control-in-the-desktop-window", serve_block)
+                            self.assertIn("apps/local/README.md", serve_block)
+                            self.assertIn("agents.html#panel", serve_block)
+                            self.assertIn("rnl-viewer --serve --panel-push", serve_block)
+                            self.assertNotIn("apps/desktop/README.md#serve-mode", serve_block)
+                        self.assertNotIn("apps/desktop/README.md#serve-mode", html)
+                        self.assertNotIn("--serve --no-browser --reload-on-change", html)
+                    self.assertNotIn("--serve --no-browser --reload-on-change", pages[f"{language}/agents.html"])
 
     def test_vscode_and_serve_blocks_obey_the_release_markup_rules(self):
         for name in ("vscode", "serve"):
