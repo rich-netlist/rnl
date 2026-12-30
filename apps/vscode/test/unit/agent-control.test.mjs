@@ -10,12 +10,12 @@ async function listening(t, options = {}) {
   t.after(() => control.stop());
   const info = await control.start();
   const send = (path = "", options = {}) => new Promise((resolve, reject) => {
-    const { body, headers, method = body === undefined ? "GET" : "POST" } = options;
+    const { body, headers, authenticated = true, method = body === undefined ? "GET" : "POST" } = options;
     const payload = body === undefined ? "" : typeof body === "string" ? body : JSON.stringify(body);
-    const req = request(info.address + path, {
-      method, headers: { "X-RNL-Control": info.token, "Content-Type": "application/json",
-        "Content-Length": Buffer.byteLength(payload), ...headers },
-    }, (res) => {
+    const defaults = { "Content-Length": Buffer.byteLength(payload) };
+    if (authenticated) defaults["X-RNL-Control"] = info.token;
+    if (body !== undefined) defaults["Content-Type"] = "application/json";
+    const req = request(info.address + path, { method, headers: { ...defaults, ...headers } }, (res) => {
       res.setEncoding("utf8");
       let text = "";
       res.on("data", (part) => { text += part; });
@@ -40,7 +40,7 @@ test("the control listener requires trust and a session token, and only serves l
   const post = (headers) => send("", { body: { list: true }, headers });
   for (const headers of [
     { Host: "example.test" }, { Host: "127.0.0.1.example.test" }, { Origin: "https://example.test" },
-    { "X-RNL-Control": "wrong" }, { "X-RNL-Control": [info.token, info.token] },
+    { "X-RNL-Control": "wrong" }, { "X-RNL-Control": [info.token, "wrong"] },
   ]) assert.equal((await post(headers)).status, 403);
   const options = await send("", { method: "OPTIONS", headers: { Origin: "https://example.test" } });
   assert.equal(options.status, 405);
@@ -63,18 +63,75 @@ test("the control listener requires trust and a session token, and only serves l
   assert.equal(control.accepts(restarted.token + "\n"), false);
 });
 
+test("control checks every credential, including repeated and mixed headers", async (t) => {
+  const { send, info } = await listening(t);
+  const token = info.token;
+  const other = (token[0] === "0" ? "1" : "0") + token.slice(1);
+  const bearer = `Bearer ${token}`;
+  const status = async (headers) => (await send("", { authenticated: false, headers, body: { state: true } })).status;
+  for (const headers of [
+    { Authorization: bearer }, { Authorization: `bEaReR ${token}` },
+    { Authorization: [bearer, bearer] }, { "X-RNL-Control": [token, token] },
+    { "X-RNL-Control": token, Authorization: bearer },
+  ]) assert.equal(await status(headers), 409);
+  for (const headers of [
+    {}, { Authorization: "Bearer" }, { Authorization: `Bearer  ${token}` }, { Authorization: `Bearer\t${token}` },
+    { Authorization: `Basic ${token}` }, { Authorization: `Bearer ${token.toUpperCase()}` },
+    { Authorization: [bearer, `Bearer ${other}`] }, { Authorization: ["Basic invalid", bearer] },
+    { "X-RNL-Control": token, Authorization: `Bearer ${other}` }, { "X-RNL-Control": other, Authorization: bearer },
+  ]) assert.equal(await status(headers), 403);
+});
+
+test("health authenticates before reporting readiness and old sessions cannot probe it", async (t) => {
+  let trusted = true, ready = false;
+  const { send, info, control } = await listening(t, { trusted: () => trusted, page: () => ready ? {} : null });
+  const health = (options) => send("/health", options);
+  assert.equal((await health({ authenticated: false })).status, 403);
+  assert.equal((await health({ headers: { Origin: "https://example.test" } })).status, 403);
+  assert.equal((await health({ headers: { Host: "example.test" } })).status, 403);
+  const wrong = await health({ method: "POST" });
+  assert.equal(wrong.status, 405);
+  assert.equal(wrong.body.error, "POST /control, GET /control/result?id=, or GET /control/health");
+  const empty = await health();
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body, { ok: true, ready: false });
+  ready = true;
+  const get = await health({ headers: { "Content-Type": "text/plain" } });
+  assert.deepEqual(get.body, { ok: true, ready: true });
+  const head = await health({ method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers["content-length"], get.headers["content-length"]);
+  assert.equal(head.body, null);
+  trusted = false;
+  assert.equal((await health()).status, 403);
+  trusted = true;
+  control.stop();
+  const next = await control.start();
+  const stale = await fetch(next.address + "/health", { headers: { Authorization: `Bearer ${info.token}` } });
+  assert.equal(stale.status, 403);
+});
+
+test("network access cannot be changed through agent settings", async (t) => {
+  const { control, send } = await listening(t);
+  const body = { command: "set-setting", args: { key: "network-access", value: true } };
+  const reply = await send("", { body });
+  assert.equal(reply.status, 400);
+  assert.equal(reply.body.error, "only the user can grant network access");
+  assert.equal((await control.invoke(body)).reason, "invalid-args");
+});
+
 test("the control listener retains finished answers and returns pending requests by id", async (t) => {
   let finish;
   const answer = new Promise((resolve) => { finish = resolve; });
   let time = 0;
-  const { send } = await listening(t, { page: () => ({ call: () => answer }), wait: 20, now: () => time });
+  const { send, info } = await listening(t, { page: () => ({ call: () => answer }), wait: 20, now: () => time });
   const pending = await send("", { body: { command: "solve" } });
   assert.equal(pending.status, 202);
   assert.deepEqual(pending.body, { id: 1, pending: true });
   assert.equal((await send("/result?id=1")).status, 202);
   assert.equal((await send("/result?id=invalid")).status, 400);
   finish({ ok: true, result: "solved" });
-  const finished = await send("/result?id=1");
+  const finished = await send("/result?id=1", { authenticated: false, headers: { Authorization: `Bearer ${info.token}` } });
   assert.equal(finished.status, 200);
   assert.deepEqual(finished.body, { ok: true, result: "solved" });
   assert.equal((await send("/result?id=1", { method: "HEAD" })).body, null);
@@ -105,14 +162,17 @@ test("extension and HTTP requests share the rate limit and run serially in FIFO 
   } };
   const { control, send } = await listening(t, { page: () => page, now: () => time });
   const body = (index) => ({ command: "select", args: { index } });
+  assert.equal((await send("/health")).status, 200);
   const waiting = Array.from({ length: 10 }, (_, i) => control.invoke(body(i)));
   assert.deepEqual(ran, [0]);
   const fast = await send("", { body: body(10) });
   assert.deepEqual([fast.status, fast.body.reason], [429, "too-fast"]);
+  assert.equal((await send("/health")).status, 200);
   time = 1000;
   for (let i = 10; i < 16; i++) waiting.push(control.invoke(body(i)));
   const full = await send("", { body: body(16) });
   assert.deepEqual([full.status, full.body.reason], [429, "full"]);
+  assert.deepEqual((await send("/health")).body, { ok: true, ready: true });
   resume();
   await Promise.all(waiting);
   assert.deepEqual(ran, Array.from({ length: 16 }, (_, i) => i));

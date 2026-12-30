@@ -115,6 +115,44 @@ const tests = {
     assert.deepEqual(api.controlEnvironment(), { token: undefined, address: undefined });
     await assert.rejects(http({ state: true }));
     assert.equal((await state()).ok, false);
+
+    // A new session gives the panel client its own rate budget and invalidates the old token.
+    await vscode.commands.executeCommand("rnl.startAgentControl");
+    try {
+      const { address, token } = api.controlInfo();
+      const headers = { Authorization: `Bearer ${token}` };
+      const health = address + "/health";
+      assert.equal((await fetch(health, { headers: { Authorization: `Bearer ${info.token}` } })).status, 403);
+      const ready = await fetch(health, { headers });
+      assert.equal(ready.status, 200);
+      assert.deepEqual(await ready.json(), { ok: true, ready: true });
+      const head = await fetch(health, { method: "HEAD", headers });
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), "");
+
+      const post = async (body) => {
+        const response = await fetch(address, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify(body) });
+        assert.equal(response.status, 200);
+        const reply = await response.json();
+        assert.equal(reply.ok, true, JSON.stringify(reply));
+        return reply;
+      };
+      const before = (await post({ state: true })).result;
+      assert.ok(before.file.path && before.circuit);
+      const review = await post({ command: "list-comments", args: { withMarks: true, withContext: true } });
+      assert.deepEqual(review.result.comments, []);
+      assert.equal(review.result.total, 0);
+      assert.equal(review.result.offset, 0);
+      const receipt = await post({ command: "reload" });
+      assert.ok(!receipt.waiting && receipt.result !== false);
+      const after = (await post({ state: true })).result;
+      assert.equal(after.file.path, before.file.path);
+      assert.equal(after.circuit, before.circuit);
+      assert.ok(!after.dialog);
+    } finally {
+      await vscode.commands.executeCommand("rnl.stopAgentControl");
+    }
   },
 
   async "a netlist opens in the viewer, which draws it with the files it includes, and meets no refusal"() {

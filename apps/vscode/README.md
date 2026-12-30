@@ -54,9 +54,25 @@ rnl-viewer --control "$RNL_VIEWER_CONTROL_URL" --state
 
 - Extensions can call `rnl.viewer.run(id, args, uri?)`, `rnl.viewer.state(uri?)` or `rnl.viewer.list(uri?)`. Omit the Viewer tab's VS Code URI to use the active Viewer or a visible Viewer beside the active editor. Each command returns the Viewer API's result.
 - For a one-way link, use `vscode://rich-netlist.rnl-viewer/run?token=TOKEN&command=ID&args=JSON`. Substitute the editor's URI scheme as needed. Keep `args` last and URI-encode its JSON value. The token is required and the `args` field is optional. The link executes through the same command permissions as other control requests.
-- HTTP clients use the [Viewer control protocol](https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md#the-agent-api) on `127.0.0.1`. Requests need the `X-RNL-Control` token. The listener takes at most 10 commands per second, holds up to 16 queued or running requests, and limits request bodies to 1 MiB. A pending request can be queried by ID after 60 seconds. The result is kept for 60 seconds after the command finishes.
+- HTTP clients use the [Viewer control protocol](https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md#the-agent-api) on `127.0.0.1`. The listener takes at most 10 commands per second, holds up to 16 queued or running requests, and limits request bodies to 1 MiB. A pending request can be queried by ID after 60 seconds. The result is kept for 60 seconds after the command finishes.
 
 Agents use the same permissions as the Viewer command table. Paths must be visible and within existing grants. Supplying a path does not give access to another folder, and replacing a file requires `overwrite: true`.
+
+On `main` after 0.7.1, the extension accepts `Authorization: Bearer <TOKEN>` as well as `X-RNL-Control: <TOKEN>`. Every supplied credential must match the current session token. Authenticated `GET /control/health` returns `{"ok":true,"ready":true}` when a Viewer tab can receive commands and `{"ok":true,"ready":false}` otherwise. `HEAD /control/health` returns headers only. Neither check uses a queue slot or counts toward the command rate limit.
+
+From the repository root in a new integrated terminal, use the [panel script](https://github.com/rich-netlist/rnl/blob/main/skills/rnl/scripts/panel.mjs) to control the open Viewer tab. This shell example reads the token from the environment. The session file contains the token, so keep it private and delete it when finished.
+
+```sh
+panel=skills/rnl/scripts/panel.mjs
+session="$(mktemp -d)/viewer.json"
+node "$panel" session save --session-file "$session" --url "$RNL_VIEWER_CONTROL_URL" --token-env RNL_VIEWER_CONTROL --check
+node "$panel" session status --session-file "$session"
+node "$panel" exec --session-file "$session" state
+node "$panel" review --session-file "$session"
+node "$panel" sync --session-file "$session"
+```
+
+`review` reads comments on the current level. For a control session, `sync` reloads the current file. Only a person can grant network access.
 
 ## What it reads
 
