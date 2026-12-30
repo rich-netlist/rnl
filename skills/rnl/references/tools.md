@@ -642,8 +642,12 @@ and chat. The writers request mode `0600` on Unix. Choose one launch method.
 
 Remove helper-created files yourself when finished.
 
-For older enterprise or headless Linux only, run
+On older enterprise Linux with a local browser, run
 `rnl-viewer-local --agent-control --session-file "$SESSION" amp.sp`.
+On a headless Linux server accessed via `ssh -L`, use
+`rnl-viewer-local --no-browser --agent-control --session-file "$SESSION" amp.sp`.
+The `--no-browser` flag prevents a failed browser launch from stopping the server.
+Open the private one-time URL on your workstation through the tunnel.
 The server writes a private control record outside `--site` and removes it
 on orderly shutdown if it still belongs to this session.
 

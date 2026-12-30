@@ -731,6 +731,7 @@ function controlToken(name) {
 }
 
 function discover(opts) {
+  if (opts.tokenEnv !== undefined && !opts.controlUrl) throw new Error("--token-env requires --control-url");
   const direct = opts.url || opts.urlEnv || opts.port != null;
   const file = opts.sessionFile || opts.urlFile || opts.fromUrlFile;
   if ([opts.sessionFile, opts.urlFile, opts.fromUrlFile].filter(Boolean).length > 1) throw new Error("Choose one session file");

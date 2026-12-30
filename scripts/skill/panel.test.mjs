@@ -353,6 +353,24 @@ test("VS Code credentials work with explicit control targets and never select on
   }
 });
 
+test("an explicit token variable cannot silently defer to stored credentials", async t => {
+  const file = path.join(folder(t), "control.json");
+  const url = await bridge(t, () => ({ ok: true, ready: true }));
+  const env = { ...process.env, CUSTOM: secret, RNL_VIEWER_SESSION: "" };
+  const saved = await cli(["session", "save", "--url", url, "--session-file", file, "--token-env", "CUSTOM"], env);
+  assert.equal(saved.ok, true);
+  for (const target of [["--session-file", file], []]) {
+    const child = spawn(process.execPath, [SCRIPT, "session", "status", ...target, "--token-env", "CUSTOM"], {
+      env: { ...env, RNL_VIEWER_SESSION: target.length ? "" : file }, windowsHide: true,
+    });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    const [status] = await once(child, "close");
+    assert.equal(status, 2);
+    assert.match(JSON.parse(output).error, /--token-env requires --control-url/);
+  }
+});
+
 test("private session save, discovery, health, control exec polling and reload", async t => {
   const file = path.join(folder(t), "session.json");
   const calls = [];

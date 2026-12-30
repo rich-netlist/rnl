@@ -61,8 +61,13 @@ rnl-viewer-local --control "$URL" --state
 ```
 
 On `main` (after Viewer 0.7.1), set `SESSION` to a file in an existing
-private directory outside `--site DIR`. Run the first command in one shell
-and the helper from the repository root in another, using the same path.
+private directory outside `--site DIR`. On older enterprise Linux with a local
+browser, run the first command below. On a headless server accessed via `ssh -L`,
+use `rnl-viewer-local --no-browser --agent-control --session-file "$SESSION" amp.sp`
+instead. Without `--no-browser`, a failed browser launch can stop the server.
+Open the private one-time URL on your workstation through the tunnel.
+Run the helper from the repository root in another shell on the same host as
+the server, using the same session file.
 
 ```sh
 rnl-viewer-local --agent-control --session-file "$SESSION" amp.sp
