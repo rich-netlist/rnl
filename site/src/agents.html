@@ -227,7 +227,7 @@
         </li>
         <li>
           <a class="dl-file" href="../skill/rnl/scripts/panel.mjs"><svg class="ico"><use href="#i-cpu"/></svg><span><b><en>Panel helper script</en></b><code>scripts/panel.mjs</code></span></a>
-          <p><en>Zero-dependency Node.js 18+ script that finds or SHA-256-verifies RNL Viewer (0.6.6 or later), runs <code>push</code>, <code>exec</code> and <code>pull</code> for ephemeral <code>?shell=panel</code> sessions (including safe stdout capture on Windows), and manages unified review sessions across desktop, VS Code and panel targets with <code>session</code>, <code>review</code> and <code>sync</code>.</en></p>
+          <p><en>Zero-dependency Node.js 18+ script that finds or SHA-256-verifies RNL Viewer (0.6.6 or later), runs <code>push</code>, <code>exec</code> and <code>pull</code> for ephemeral <code>?shell=panel</code> sessions (including safe stdout capture on Windows), and—on <code>main</code> (next release after 0.7.1)—manages unified review sessions across desktop, VS Code and panel targets with <code>session</code>, <code>review</code> and <code>sync</code>.</en></p>
         </li>
         <li>
           <a class="dl-file" href="../skill/rnl/LICENSE.md"><svg class="ico"><use href="#i-shield"/></svg><span><b><en>Licenses</en></b><code>LICENSE.md</code></span></a>
@@ -261,7 +261,7 @@
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-monitor"/></svg><en>Desktop and VS Code viewers</en></h3>
-        <p><en>Windows 10 and 11, Linux x86_64 and macOS 13 or later—supporting <b>File › Connect Agent…</b>, <code>--agent-control</code> and ephemeral <code>?shell=panel</code> sidebars—plus the universal VS Code extension sharing the same <code>/control</code> protocol (use <code>rnl-viewer-local</code> on older enterprise or headless Linux). Downloads are on the <a href="tools.html#desktop">page of the tools</a>.</en></p>
+        <p><en>Windows 10 and 11, Linux x86_64 and macOS 13 or later—supporting <code>--agent-control</code> (and <b>File › Connect Agent…</b> on <code>main</code>, after 0.7.1) plus ephemeral <code>?shell=panel</code> sidebars—and the universal VS Code extension sharing the <code>/control</code> bridge (use <code>rnl-viewer-local</code> on older enterprise or headless Linux). Downloads are on the <a href="tools.html#desktop">page of the tools</a>.</en></p>
       </div>
     </div>
   </div>
@@ -278,19 +278,19 @@
     <div class="facts tools-facts tools-four">
       <div class="fact">
         <h3><svg class="ico"><use href="#i-shield"/></svg><en>Ephemeral panel (<code>?shell=panel</code>)</en></h3>
-        <p><en>The recommended mode for an agent’s browser sidebar panel (Viewer 0.6.6 or later). Each <code>--panel-push</code>, <code>--panel-exec</code> or <code>--panel-pull</code> call starts a one-shot loopback server with strict same-origin checks and HMAC-SHA256 authentication, then exits. A panel-scoped Service Worker and IndexedDB keep the schematic and pending edits usable offline with no disk-write permission from the page.</en></p>
+        <p><en>The recommended mode for an agent’s browser sidebar panel (Viewer 0.6.6 or later). Drive it with <code>panel.mjs</code> (<code>push</code>, <code>exec</code>, <code>pull</code>) or direct <code>rnl-viewer --serve --panel-push</code> / <code>--panel-exec</code> / <code>--panel-pull</code> calls: each starts a one-shot loopback server with strict same-origin checks and HMAC-SHA256 authentication, then exits. A panel-scoped Service Worker and IndexedDB keep the schematic and pending edits usable offline with no disk-write permission from the page.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-monitor"/></svg><en>Unified control bridge (<code>/control</code>)</en></h3>
-        <p><en>For full local editing and live control on Windows, macOS and standard Linux desktops, connect to a native desktop window (<b>File › Connect Agent…</b> or <code>--agent-control</code>) or the VS Code extension (<b>RNL: Start Agent Control</b>). Both share the same <code>/control</code> protocol, <code>rnl-viewer --control</code> and <code>panel.mjs</code>; reserve <code>rnl-viewer-local</code> for older enterprise or headless Linux over <code>ssh -L</code>.</en></p>
+        <p><en>For full local editing on Windows, macOS and standard Linux desktops, launch the desktop viewer with <code>--agent-control</code> (or use <b>File › Connect Agent…</b> on <code>main</code>, after 0.7.1) or run <b>RNL: Start Agent Control</b> in VS Code (0.7.1 uses <code>rnl-viewer --control</code> / <code>X-RNL-Control</code>; <code>main</code> adds <code>/control/health</code>, Bearer auth and unified <code>panel.mjs</code> sessions). Reserve <code>rnl-viewer-local</code> for older enterprise or headless Linux over <code>ssh -L</code>.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-eye"/></svg><en>Review and sketch in the panel</en></h3>
-        <p><en>Inspect devices and subcircuits, press <code>B</code> for the freehand pen, <code>X</code> for the segment eraser, or <code>Delete</code> on an open comment card, and choose the UI language with <code>--lang</code> or <code>&amp;lang=</code>. The status pill tracks <code>Unsaved changes (N)</code> until the agent pulls or syncs edits (<code>panel.mjs review</code> / <code>sync</code>, or <code>--panel-pull --out FILE</code>), and you can copy or download <code>.comment.rnl</code> at any time.</en></p>
+        <p><en>Inspect devices and subcircuits, press <code>B</code> (pen), <code>X</code> (eraser) or <code>Delete</code> on an open comment card, and set the UI language with <code>--lang</code> or <code>&amp;lang=</code>. <code>Unsaved changes (N)</code> stays until an acknowledged pull without <code>--keep</code> saves to disk (<code>panel.mjs pull --out FILE</code>, <code>review --pull-out FILE</code> on <code>main</code>, or direct <code>--panel-pull --out FILE</code>); push updated netlists with <code>panel.mjs sync</code>, or copy/download <code>.comment.rnl</code> anytime.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-cpu"/></svg><en>Agent camera and comment API</en></h3>
-        <p><en>Through <code>panel.mjs</code> (<code>exec</code>, <code>review</code>, <code>sync</code>), <code>--panel-exec</code> or <code>rnl-viewer --control</code>, the agent can inspect <code>list-comments</code>, frame objects with <code>focus</code>, <code>set-view</code> or <code>fit</code>, export annotated PNG or SVG overlays with <code>export-png</code> / <code>export-svg</code>, or call <code>delete-comment</code> and <code>clear-comments</code> without writing to disk until pulled.</en></p>
+        <p><en>Run commands via <code>panel.mjs exec</code>, <code>--panel-exec</code> or <code>rnl-viewer --control</code> (with <code>panel.mjs review</code> and <code>sync</code> on <code>main</code> for review pulls and refreshes): inspect <code>list-comments</code>, frame objects with <code>focus</code>, <code>set-view</code> or <code>fit</code>, export <code>export-png</code> / <code>export-svg</code> overlays, or call <code>delete-comment</code> and <code>clear-comments</code>—which stay off disk until pulled only in ephemeral <code>?shell=panel</code> (over <code>/control</code>, clean writable desktop and VS Code files save directly to disk).</en></p>
       </div>
     </div>
     <p class="note"><svg class="ico"><use href="#i-info"/></svg><span><en>Full commands, security details and examples are in <a href="../skill/rnl/references/tools.md#the-local-viewer-in-an-agents-browser-panel"><code>references/tools.md</code></a> and on the <a href="tools.html#serve">tools page</a>. Panels that embed pages inside an <code>iframe</code> (such as VS Code’s Simple Browser) cannot frame the loopback viewer—use the <a href="tools.html#vscode">VS Code extension</a> there instead.</en></span></p>
