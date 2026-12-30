@@ -20,6 +20,7 @@ function request(body) {
   if (hasCommand && !state && !list && typeof body.command === "string" && body.command) {
     const args = Object.hasOwn(body, "args") ? body.args : {};
     if (!record(args)) throw new Error("args is an object of the command's arguments");
+    if (body.command === "set-setting" && args.key === "network-access") throw new Error("only the user can grant network access");
     return { command: body.command, args };
   }
   if (!hasCommand && state !== list) return state ? { state: true } : { list: true };
@@ -219,16 +220,23 @@ export class AgentControl {
     const host = headers.host;
     if (host?.length !== 1 || !LOOPBACK_HOST.test(host[0])) return refused(403, "the control address must name this machine");
     const [pathname] = input.url.split("?", 1);
-    if (!["/control", "/control/result"].includes(pathname)) return refused(404, "this listener serves agent control only");
+    if (!["/control", "/control/result", "/control/health"].includes(pathname)) return refused(404, "this listener serves agent control only");
     const post = pathname === "/control" && input.method === "POST";
-    const result = pathname === "/control/result" && ["GET", "HEAD"].includes(input.method);
-    if (!post && !result) return refused(405, "POST /control, and GET /control/result?id=");
-    const token = headers["x-rnl-control"];
-    if (headers.origin || token?.length !== 1 || this.#session !== session || !this.accepts(token[0])) {
+    const readOnly = pathname !== "/control" && ["GET", "HEAD"].includes(input.method);
+    if (!post && !readOnly) {
+      return refused(405, "POST /control, GET /control/result?id=, or GET /control/health");
+    }
+    // Check every occurrence before accepting either spelling of the credential.
+    const tokens = headers["x-rnl-control"] ?? [];
+    const authorization = headers.authorization ?? [];
+    if (headers.origin || this.#session !== session || !(tokens.length || authorization.length)
+      || !tokens.every(token => this.accepts(token))
+      || !authorization.every(value => /^Bearer /i.test(value) && this.accepts(value.slice("Bearer ".length)))) {
       return refused(403, "the control token is not this session's");
     }
     if (Number(input.headers["content-length"]) > MAX_BODY) return refused(413, "the body is too large");
-    if (result) {
+    if (pathname === "/control/health") return { status: 200, body: { ok: true, ready: Boolean(this.page()) } };
+    if (pathname === "/control/result") {
       const id = new URLSearchParams(input.url.slice(pathname.length)).get("id") ?? "";
       if (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id))) return refused(400, "id is the number of a request");
       this.#expire(session);
