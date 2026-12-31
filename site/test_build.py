@@ -121,6 +121,38 @@ class SiteNavigation(unittest.TestCase):
             rule = re.escape(selector) + r"\s*\{([^}]+)\}"
             self.assertEqual(re.search(rule, css)[1], re.search(rule, self.template)[1], selector)
 
+    def test_plainanalog_footer_badge_matches_locale_and_standalone_pages(self):
+        for lang in build.I18N.published:
+            expected_href = "https://plain-analog.github.io/zh/" if lang == "zh" else "https://plain-analog.github.io/"
+            expected_light = "card-included-zh-light.svg" if lang == "zh" else "card-included-light.svg"
+            expected_dark = "card-included-zh-dark.svg" if lang == "zh" else "card-included-dark.svg"
+            expected_width = 'width="227" height="40"' if lang == "zh" else 'width="236" height="40"'
+            expected_alt = 'alt="PlainAnalog 已收录"' if lang == "zh" else 'alt="Included in PlainAnalog Design Flow"'
+            for page, single in build.PAGES.items():
+                for target in (page, single) if single else (page,):
+                    with self.subTest(lang=lang, page=target):
+                        html = self.built[f"{lang}/{target}"]
+                        self.assertNotIn("{{plain-analog-badge}}", html)
+                        footer = re.search(r'<footer class="foot">.*?</footer>', html, re.S)
+                        self.assertIsNotNone(footer)
+                        foot = footer.group(0)
+                        self.assertIn(f'<a class="eco-badge" href="{expected_href}" rel="noopener">', foot)
+                        self.assertIn(f'class="eco-badge-light" src="https://plain-analog.github.io/badges/v1/{expected_light}"', foot)
+                        self.assertIn(f'class="eco-badge-dark" src="https://plain-analog.github.io/badges/v1/{expected_dark}"', foot)
+                        self.assertEqual(foot.count(expected_width), 2)
+                        self.assertEqual(foot.count(expected_alt), 2)
+                        self.assertNotIn("theme-logo", foot)
+                        if lang != "zh":
+                            self.assertNotIn("card-included-zh", foot)
+                        if lang == "en":
+                            if target == page:
+                                self.assertEqual(build.check_leaks(html, f"{target} (en)", "en"), [])
+                            else:
+                                self.assertEqual(build.check_leaks(foot, f"{target} (en)", "en"), [])
+                                self.assertIsNone(build.CJK.search(foot))
+                        if target == single:
+                            self.assertIn(".eco-badge-dark", html)
+
 
 class ReleaseDownloads(unittest.TestCase):
     def test_macos_requires_app_and_dmg_in_the_selected_tag(self):

@@ -155,6 +155,8 @@ TIMELINE_FULL = "{{timeline-full}}"
 TRANSLATION_STATUS = "{{translation-status}}"
 # glossary.html: the language's glossary, i18n/<lang>/glossary.json (decision 0016); in English, the list of them
 GLOSSARY = "{{glossary}}"
+PLAIN_ANALOG_BASE = "https://plain-analog.github.io/"
+PLAIN_ANALOG_BADGE = "{{plain-analog-badge}}"
 GLOSSARY_KINDS = (("rnl", "Terms of RNL"), ("circuit", "Circuit design"), ("command", "Commands and labels"),
                   ("general", "General words"))
 # The homepage shows this many of the latest published entries; timeline.html has all of them.
@@ -983,6 +985,32 @@ def coverage(files, code):
     return found
 
 
+def plain_analog_badge(code):
+    """Footer ecosystem inclusion badge: Simplified Chinese on zh, English on all other locales."""
+    if code == "zh":
+        href, light, dark, width, alt = (
+            PLAIN_ANALOG_BASE + "zh/",
+            PLAIN_ANALOG_BASE + "badges/v1/card-included-zh-light.svg",
+            PLAIN_ANALOG_BASE + "badges/v1/card-included-zh-dark.svg",
+            227,
+            "PlainAnalog 已收录",
+        )
+    else:
+        href, light, dark, width, alt = (
+            PLAIN_ANALOG_BASE,
+            PLAIN_ANALOG_BASE + "badges/v1/card-included-light.svg",
+            PLAIN_ANALOG_BASE + "badges/v1/card-included-dark.svg",
+            236,
+            "Included in PlainAnalog Design Flow",
+        )
+    return (
+        f'<a class="eco-badge" href="{href}" rel="noopener">'
+        f'<img class="eco-badge-light" src="{light}" width="{width}" height="40" loading="lazy" decoding="async" alt="{alt}">'
+        f'<img class="eco-badge-dark" src="{dark}" width="{width}" height="40" loading="lazy" decoding="async" alt="{alt}">'
+        f'</a>'
+    )
+
+
 def build_language(files, index, version, linux=False, macos=False, packages=False, local=False, local_packages=False,
                    vscode=False, serve=False):
     """Return {relative path: text} for one language, including the standalone pages. Both kinds
@@ -1004,7 +1032,8 @@ def build_language(files, index, version, linux=False, macos=False, packages=Fal
                   "translation-notice": I18N.notice(code, *counts[page]),
                   "ai-translation-notice": I18N.ai_notice(code, page),
                   "viewer-tour": viewer_tour(code),
-                  "glossary": glossary_html(code) if page == "glossary.html" else ""}
+                  "glossary": glossary_html(code) if page == "glossary.html" else "",
+                  "plain-analog-badge": plain_analog_badge(code)}
         tokens.update({"nav-" + key: escape(I18N.message(code, key))
                        for key in ("intro", "tour", "spec", "packages", "gallery", "tools", "agents", "pages", "translation")})
         for key, value in tokens.items():
@@ -1168,6 +1197,8 @@ def build(version=None, incubating=False, online=False):
             errors.append("src/%s needs exactly one {{translation-notice}} marker, after its hero" % page)
         if files[page].count("</header>{{ai-translation-notice}}") != 1:
             errors.append("src/%s needs exactly one {{ai-translation-notice}} marker, right after its top bar" % page)
+        if files[page].count(PLAIN_ANALOG_BADGE) != 1:
+            errors.append("src/%s needs exactly one %s marker, in its footer" % (page, PLAIN_ANALOG_BADGE))
     errors += check_examples(files, ex)
     errors += check_logo()
     if errors:
