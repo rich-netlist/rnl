@@ -1032,6 +1032,26 @@ html[lang="en"] .fam { grid-template-columns: 108px 1fr; }
 .foot ul { margin: 0; padding: 0 0 0 18px; display: grid; gap: 4px; }
 .foot code { font-size: 12.5px; }
 .foot .brand-mark { font-size: 26px; }
+.eco-badge {
+  display: inline-block; border-radius: 8px; text-decoration: none;
+  transition: opacity .15s, transform .15s;
+}
+.foot .eco-badge { margin-top: 14px; }
+.topbar .eco-badge-pill { border-radius: 6px; flex: none; }
+.titleblock .tb-badge dt { display: flex; align-items: center; letter-spacing: .06em; }
+.titleblock .tb-badge dd { display: flex; align-items: center; padding-block: 8px; }
+.eco-badge:hover { opacity: .88; transform: translateY(-1px); }
+.eco-badge:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; border-radius: 8px; }
+.topbar .eco-badge-pill:focus-visible { border-radius: 6px; }
+.eco-badge img { display: block; max-width: 100%; height: auto; }
+.eco-badge .eco-badge-dark { display: none; }
+:root[data-theme="dark"] .eco-badge .eco-badge-light { display: none; }
+:root[data-theme="dark"] .eco-badge .eco-badge-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .eco-badge .eco-badge-light { display: none; }
+  :root:not([data-theme="light"]) .eco-badge .eco-badge-dark { display: block; }
+}
+@media (max-width: 1240px) { .topbar .eco-badge-pill { display: none; } }
 @media (max-width: 760px) { .foot-grid { grid-template-columns: 1fr; } }
 
 /* ---------- Additions: code panel positioning, inline code ---------- */
