@@ -59,6 +59,8 @@ test("assetForPlatform picks portable assets and rejects invalid tags", () => {
   assert.equal(mac.supported, false);
   assert.equal(mac.reason, "manual-install-required");
   assert.equal(mac.asset, "RNL-Viewer-0.6.6-with-packages-macos-arm64.dmg");
+  const intel = assetForPlatform("viewer-v0.7.2", "darwin", "x64");
+  assert.equal(intel.asset, "RNL-Viewer-0.7.2-with-packages-macos-x86_64.dmg");
 
   const other = assetForPlatform("viewer-v0.6.6", "linux", "arm64");
   assert.equal(other.supported, false);

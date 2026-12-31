@@ -103,7 +103,8 @@ export function assetForPlatform(tag, platform = process.platform, arch = proces
     return { supported: true, kind: "tgz", tag, version, asset, url: `${base}/${asset}`, sha256Url };
   }
   if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
-    const asset = `RNL-Viewer-${version}-with-packages-macos-${arch}.dmg`;
+    const macArch = arch === "x64" ? "x86_64" : arch;
+    const asset = `RNL-Viewer-${version}-with-packages-macos-${macArch}.dmg`;
     return {
       supported: false,
       reason: "manual-install-required",
