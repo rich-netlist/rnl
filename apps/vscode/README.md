@@ -58,7 +58,9 @@ rnl-viewer --control "$RNL_VIEWER_CONTROL_URL" --state
 
 Agents use the same permissions as the Viewer command table. Paths must be visible and within existing grants. Supplying a path does not give access to another folder, and replacing a file requires `overwrite: true`.
 
-On `main` after 0.7.1, the extension accepts `Authorization: Bearer <TOKEN>` as well as `X-RNL-Control: <TOKEN>`. Every supplied credential must match the current session token. Authenticated `GET /control/health` returns `{"ok":true,"ready":true}` when a Viewer tab can receive commands and `{"ok":true,"ready":false}` otherwise. `HEAD /control/health` returns headers only. Neither check uses a queue slot or counts toward the command rate limit.
+Viewer 0.7.2 adds `Authorization: Bearer <TOKEN>` and authenticated health checks. Use `X-RNL-Control: <TOKEN>` for compatibility with Viewer 0.7.1. Every supplied credential must match the current session token.
+
+Authenticated `GET /control/health` returns `{"ok":true,"ready":true}` when a Viewer tab can receive commands and `{"ok":true,"ready":false}` otherwise. `HEAD /control/health` returns headers only. Neither check uses a queue slot or counts toward the command rate limit.
 
 From the repository root in a new integrated terminal, use the [panel script](https://github.com/rich-netlist/rnl/blob/main/skills/rnl/scripts/panel.mjs) to control the open Viewer tab. This shell example reads the token from the environment. The session file contains the token, so keep it private and delete it when finished.
 

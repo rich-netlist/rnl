@@ -280,13 +280,14 @@ including its chosen background, subject to the browser's background-printing op
 
 ### Exporting comments
 
-On `main`, Desktop, Web, Local and Panel use the same Rust renderer as `rnl render`.
+In Viewer 0.7.2, Desktop, Web, Local and Panel use the same Rust renderer
+as `rnl render` in Core 0.7.1.
 The native desktop calls `rnl_view::overlays::svg` and `rnl_view::review::svg_with`
 in `export.rs`. The web hosts use the core through WebAssembly. PNG uses the exported SVG.
 Marks and thread bubbles sit above net labels and below current arrows. Floating cards
 and unposted drafts stay out of both formats.
 
-Viewer 0.7.1 omits comments by default. On `main`, the menu and the agent commands
+Viewer 0.7.1 omits comments by default. In Viewer 0.7.2, the menu and the agent commands
 `export-svg` and `export-png` follow [Show comments](#comments), the active thread
 filter (`open` initially, `resolved` or `all`) and the visible colour layers when no
 comment options are supplied. A thread is resolved if any record in it is resolved. Each
@@ -403,7 +404,7 @@ The status bar's line about what the level lacks without a solver says how many 
 
 A comment record (2.10, `type="comment"`) is a remark on the drawing: words in its head, about an object of the level (`anchor`), with marks in its body, graphics at literal coordinates, offsets from where the anchor is drawn. It is not part of the drawing: the core reads the comments of each level into `Level.comments`, ordered by time and then by their text, with each comment's `origin` (scene units, y up) where its anchor is drawn, and gives its hints, RNL2500 for an anchor not found, RNL2501 for one without a position and RNL2503 for a scope not found, which the Problems list as any other.
 
-- **Show comments** on `main` follows **Show current directions** on the right canvas toolbar in Full, Minimal, Panel and Embed. It mirrors **View › Show Comment Marks** where the menu is available. The switch starts on and uses `comment-marks-shown` for the saved preference. Embed changes only its own view. There is no single-key C shortcut.
+- In Viewer 0.7.2, **Show comments** follows **Show current directions** on the right canvas toolbar in Full, Minimal, Panel and Embed. It mirrors **View › Show Comment Marks** where the menu is available. The switch starts on and uses `comment-marks-shown` for the saved preference. Embed changes only its own view. There is no single-key C shortcut.
 - **Hiding comments** hides the marks, bubbles, open floating cards, draft graphics and sketch toolbar together. It stops the active tool. Turn comments back on to restore the cards, draft text and completed draft strokes. Selecting a thread in the Comments panel, composing a new comment or activating a mark or sketch tool also turns them back on.
 - **The marks** (`comment-marks.js`) use the comment layer colour. The canvas draws text, lines with optional arrowheads, rectangles, circles, ellipses, arcs and Bézier curves. The point tool's circle appears as a crosshair. See [Exporting comments](#exporting-comments) for the corresponding image layers.
 - **The Comments view** (`comments-panel.js`, `comment-card.js`, a tab with the count of the open threads, key 8, View › Side Panels › Comments) lists a card to each thread of the level shown: a comment that answers none of the level's starts one, and every comment that answers it or one of its replies belongs to it, set in under it. Each comment shows who wrote it (`by`, or "No name"), with a round mark of its first letter, when (`time`, short, in the user's time zone; in full, as written, on pointing at it), and its words with their line breaks. A thread whose anchor names nothing is listed under **No target**, with the reference as written; one whose anchor has no position says that its marks are not drawn. The bar counts the open threads and all ("5 open · 6 comments") and holds **Search** (the words, the names and the anchors), **Sort** (by time, the core's order, or by position on the drawing, top to bottom) and **Filter** (Open, Resolved or All, kept as `comments-status`; then by who wrote them). Pointing at a card marks its marks; picking it (a click, Enter or Space) opens its reply box in the panel, selects what it is about, brings its marks into view and marks them while it is active. On the drawing (`comment-float.js`), multiple thread cards can remain open independently at once, remembering their positions and stacking order per level.
@@ -528,9 +529,9 @@ For the operator workflow and examples, see [Operating the Viewer for the user](
 | `on("changed", fn)` | Call `fn` with the state when another netlist, circuit, file or selection is shown, a reading ends, or the files checked change; once for the changes of a turn of the page. It gives a function that stops it. |
 
 **Read the displayed review.** `list-comments` accepts `offset` (default 0),
-`limit` (1–200, default 50), `layer`, `id` and `source`. On `main` after
-Viewer 0.7.1, Web, Local, Panel and native Desktop (via `comment_summary`
-IPC) also accept two independent booleans. Both default to false.
+`limit` (1–200, default 50), `layer`, `id` and `source`. In Viewer 0.7.2,
+Web, Local, Panel and native Desktop (via `comment_summary` IPC) also
+accept two independent booleans. Both default to false.
 
 ```js
 const page = await window.rnlViewer.run("list-comments", {
@@ -571,7 +572,7 @@ on its opt-in opener and embed connections. That protocol lists the commands eac
 **Shell access.** The native desktop window, Local and the [VS Code extension](../vscode/README.md)
 share the `/control` protocol. Launch Desktop or Local with `--agent-control`
 to receive the private `control: http://127.0.0.1:<PORT>/control token=<TOKEN>`
-line on stdout. On `main`, you can also [connect an open desktop window](../desktop/README.md#connect-to-an-open-desktop-window).
+line on stdout. In Viewer 0.7.2, you can also [connect an open desktop window](../desktop/README.md#connect-to-an-open-desktop-window).
 Local and desktop serve mode can write a [private session file](../local/README.md#shell-control).
 In VS Code run **RNL: Start Agent Control** and open a new integrated terminal.
 Pass `RNL_VIEWER_CONTROL_URL` explicitly to the [session helper](../../skills/rnl/references/tools.md#save-a-viewer-session).
@@ -583,20 +584,19 @@ Calling it through `run` returns `reason: "refused"`. While **Connect Agent** is
 Interactive commands return `reason: "busy"` until the dialog closes. State, command
 discovery and health checks remain available.
 
-**HTTP control protocol.** On `main` after Viewer 0.7.1, Desktop, Local and VS Code
-support authenticated `GET /control/health` and `HEAD /control/health` and `Authorization: Bearer <TOKEN>`.
+**HTTP control protocol.** In Viewer 0.7.2, Desktop, Local and VS Code support
+`Authorization: Bearer <TOKEN>` and authenticated `GET` and `HEAD` requests to `/control/health`.
 Authenticate every request, including result lookups. Use `X-RNL-Control: <TOKEN>`
-for compatibility with 0.7.1, which lacks health checks and Bearer authentication.
-The Bearer scheme is case-insensitive and the token is case-sensitive. Send one credential. On
-these builds, if either header is repeated or both are present, all values
-must supply the same valid token.
+for compatibility with Viewer 0.7.1, which lacks health checks and Bearer authentication.
+The Bearer scheme is case-insensitive and the token is case-sensitive. Send one credential.
+If either header is repeated or both are present, all values must supply the same valid token.
 Missing, invalid or conflicting credentials return HTTP 403.
 The token authorizes only the control routes. The desktop window
 receives a Tauri event when work is queued and returns its answer through native IPC.
 
 | Request | Response |
 | --- | --- |
-| `GET /control/health` or `HEAD /control/health` | On `main`, GET returns HTTP 200 with `{"ok":true,"ready":true}` or `{"ok":true,"ready":false}`. HEAD returns headers only. The check bypasses the queue. Readiness means a page can receive requests, even if a dialog blocks interaction. |
+| `GET /control/health` or `HEAD /control/health` | In Viewer 0.7.2, GET returns HTTP 200 with `{"ok":true,"ready":true}` or `{"ok":true,"ready":false}`. HEAD returns headers only. The check bypasses the queue. Readiness means a page can receive requests, even if a dialog blocks interaction. |
 | `POST /control` | Send `Content-Type: application/json` (HTTP 415 if missing) and one of `{"state":true}`, `{"list":true}` or `{"command":"fit","args":{}}`. HTTP 200 carries the `run` reply for a command or `{ ok: true, result }` for state and list. After 60 seconds without an answer, HTTP 202 carries `{ id, pending: true }`. |
 | `GET /control/result?id=<ID>` | Use the numeric ID from HTTP 202. The server waits up to 60 seconds and returns the answer or another 202. Answers are retained for 60 seconds after completion. Unknown or expired IDs return HTTP 404. |
 
