@@ -53,6 +53,9 @@ export class VirtualSelection {
   }
   paint() {
     if (!this.has()) return;
+    // Never steal keyboard focus from an active input or control outside the source pane (e.g. #netlist-query).
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && !this.view.source.contains(active)) return;
     const v = this.view, backwards = compare(this.anchor, this.focus) > 0;
     let start = backwards ? this.focus : this.anchor, end = backwards ? this.anchor : this.focus;
     if (end.line < v.first || start.line > v.last) return;

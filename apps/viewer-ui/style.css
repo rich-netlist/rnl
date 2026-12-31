@@ -1296,6 +1296,27 @@ body[data-background="dark"] .module-card, body[data-background="dark"] .entry-c
 .source .ln.d-warning .no { color: var(--warning); }
 .source .ln.d-hint .no { color: var(--hint); }
 .source mark { background: color-mix(in srgb, var(--netlist-highlight) 30%, transparent); }
+.source mark.find-match {
+  background: color-mix(in srgb, var(--netlist-highlight) 20%, transparent);
+  color: inherit;
+  border-radius: 0;
+}
+.source mark.find-match.find-start { border-top-left-radius: 2px; border-bottom-left-radius: 2px; }
+.source mark.find-match.find-end { border-top-right-radius: 2px; border-bottom-right-radius: 2px; }
+.source mark.find-match.find-current {
+  --find-ring: color-mix(in srgb, var(--netlist-highlight) 82%, transparent);
+  background: color-mix(in srgb, var(--netlist-highlight) 42%, transparent);
+  box-shadow: inset 0 1px 0 var(--find-ring), inset 0 -1px 0 var(--find-ring);
+}
+.source mark.find-match.find-current.find-start {
+  box-shadow: inset 1px 0 0 var(--find-ring), inset 0 1px 0 var(--find-ring), inset 0 -1px 0 var(--find-ring);
+}
+.source mark.find-match.find-current.find-end {
+  box-shadow: inset -1px 0 0 var(--find-ring), inset 0 1px 0 var(--find-ring), inset 0 -1px 0 var(--find-ring);
+}
+.source mark.find-match.find-current.find-start.find-end {
+  box-shadow: inset 0 0 0 1px var(--find-ring);
+}
 
 .netlist-colors { display: flex; flex-direction: column; gap: 6px; }
 .netlist-color-row { display: grid; grid-template-columns: minmax(0, 1fr) 100px 42px; gap: 10px; align-items: center; }

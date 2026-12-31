@@ -104,6 +104,7 @@ function decorateLine(f, n, el) {
   else setAttr(el, "title", null);
   const severity = fileViews[f]?.diagnostics?.get(n);
   for (const kind of ["error", "violation", "warning", "hint"]) el.classList.toggle(`d-${kind}`, severity === kind);
+  find.decorateLine(fileViews[f], n - 1, el);
 }
 
 function repaintLines() {
@@ -318,6 +319,7 @@ export function spansCame() {
 }
 
 export function renderFiles(shown = 0) {
+  find.clearHighlight();
   for (const view of fileViews) view.destroy();
   source.replaceChildren();
   scope = null;
