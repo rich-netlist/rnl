@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 
 export const MIN_VERSION = "0.6.6";
 export const REPO = "rich-netlist/rnl";
-export const DEFAULT_TAG = "viewer-v0.7.1";
+export const DEFAULT_TAG = "viewer-v0.7.2";
 export const NUMERIC_OR_ARRAY_KEYS = new Set([
   "zoom",
   "factor",
@@ -103,7 +103,8 @@ export function assetForPlatform(tag, platform = process.platform, arch = proces
     return { supported: true, kind: "tgz", tag, version, asset, url: `${base}/${asset}`, sha256Url };
   }
   if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
-    const asset = `RNL-Viewer-${version}-with-packages-macos-${arch}.dmg`;
+    const macArch = arch === "x64" ? "x86_64" : arch;
+    const asset = `RNL-Viewer-${version}-with-packages-macos-${macArch}.dmg`;
     return {
       supported: false,
       reason: "manual-install-required",

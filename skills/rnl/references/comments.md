@@ -80,14 +80,14 @@ rnl render amp.sp.comment.rnl -o review --comments
 rnl render amp.sp.comment.rnl -o detail --comment k3f9ab --crop context --png
 ```
 
-Core 0.7.0 draws numbered marks with `--comments`. In builds from `main`,
+Core 0.7.0 draws numbered marks with `--comments`. In Core 0.7.1,
 `rnl render` draws sketches, point crosshairs, lines, rectangles, circles,
 ellipses, arcs, Bézier curves and text using the same renderer as Viewer exports.
 Filled shapes use a translucent layer color.
 A bubble counts the selected records in each located thread with an ID.
 Resolved threads appear faded. Floating text cards are never part of the image.
 
-On `main`, `--comment-status open|resolved|all` enables the overlay by itself.
+In Core 0.7.1, `--comment-status open|resolved|all` enables the overlay by itself.
 The default status is `all` when comment rendering is enabled. A resolved record
 anywhere in the thread makes the whole thread resolved for filtering, even if
 a layer filter hides that record. Use `--layer NAME` to select one exact layer.
@@ -98,7 +98,7 @@ A sketch may have no words. Keep all its strokes together and set the layer on t
 
 ## Review bundles
 
-For a **saved** review, run these commands with a Core build from `main`.
+For a **saved** review, run these commands with Core 0.7.1 or later.
 Use the file containing the comments, such as the sidecar that includes the netlist.
 
 ```sh
@@ -141,7 +141,7 @@ private circuit text and paths. Share only the excerpts needed for review.
 
 The desktop, local, web and VS Code viewers show and edit the current circuit's comments.
 
-- **Show comments** on the right canvas toolbar (on `main`, after Viewer 0.7.1) follows the current direction button in Full, Minimal, Panel and Embed. It mirrors **View › Show Comment Marks** where available. Embed does not save this choice. There is no C shortcut.
+- **Show comments** on the right canvas toolbar (Viewer 0.7.2) follows the current direction button in Full, Minimal, Panel and Embed. It mirrors **View › Show Comment Marks** where available. Embed does not save this choice. There is no C shortcut.
 - **Hide temporarily.** Turning comments off hides marks, thread bubbles, floating cards, draft graphics and the sketch toolbar. Turning them back on restores open cards and drafts. Selecting a thread in Comments, composing a comment or starting a mark or sketch tool also shows comments again.
 - **The Comments panel** (key 8) has a card to each thread, with the replies under the first comment, and a bar to search, sort and filter: open threads, resolved ones or all, and by who wrote them. A thread whose anchor is not found is listed under *No target*.
 - **A new comment.** Edit › Comment on Selection or the **+** button in Comments writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it; floating cards also show an inline delete button, and pressing **Delete** on an open comment card (including when its reply box is empty, after `Escape` returns focus to the canvas, or with an unedited sketch selected) opens the same delete confirmation dialog.
@@ -186,7 +186,7 @@ The same read-only command works through `--agent-control`. It lists the display
 circuit regardless of visibility filters and excludes unfinished sketches.
 Filter by `source`, `id` or `layer` (use `default` for an omitted layer).
 
-On `main`, Desktop (including **File › Connect Agent…**), Web, Local and Panel
+In Viewer 0.7.2, Desktop (including **File › Connect Agent…**), Web, Local and Panel
 accept `withMarks: true` and `withContext: true` in that call. Both default
 to false. They add [mark details](#review-bundles) and object context respectively.
 With context, a nonempty page also has a top-level `revision`. Advance
@@ -194,7 +194,7 @@ With context, a nonempty page also has a top-level `revision`. Advance
 even when a page is short. An extended page can report `truncated: true`
 when it reaches the response budget. Restart if the document hash changes.
 
-Viewer 0.7.1 omits comments from images by default. On `main`, **File › Export Image › Export SVG / Export PNG** and the agent commands `export-svg` and `export-png` follow the current comment switch, thread status and visible color layers. The image includes the selected marks and thread counts. It omits floating cards and unposted drafts.
+Viewer 0.7.1 omits comments from images by default. In Viewer 0.7.2, **File › Export Image › Export SVG / Export PNG** and the agent commands `export-svg` and `export-png` follow the current comment switch, thread status and visible color layers. The image includes the selected marks and thread counts. It omits floating cards and unposted drafts.
 
 - Pass `comments: false` alone to omit comments. Pass `comments: true` to include them with the current filters even when the switch is off.
 - Supply `thread` or `layer` to select across statuses and hidden layers. Despite its name, `thread` takes one comment ID. To inspect a reply, use its own ID. An optional `layer` narrows the match.
