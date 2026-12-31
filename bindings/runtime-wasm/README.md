@@ -194,8 +194,9 @@ const bundle = await core.commentSummary(request, { layer: "red", with_marks: tr
 const [picture] = await core.commentSvg(request, { id: "k3f9ab", crop: "context" });
 ```
 
-On `main`, `commentSummary` accepts two independent booleans, both false by
-default. `with_marks` adds each comment's `marks`, including reconstructed
+Core 0.7.1 adds two independent boolean options to `commentSummary`. Both
+default to false, preserving the compact summary from Core 0.7.0.
+`with_marks` adds each comment's `marks`, including the reconstructed
 `statement` and absolute `scene_points` (null without an origin).
 `with_context` adds `context.objects` to each comment and `revision` to each
 level. See [review bundles](../../skills/rnl/references/comments.md#review-bundles)
