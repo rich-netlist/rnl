@@ -55,6 +55,65 @@ test("non-virtualized source find keeps focus while typing across debounces, nav
   await expect(query).toBeFocused();
   expect(await activeMatchLine(page)).toBe(firstLine);
 
+  // Clicking Next / Previous keeps focus and caret in #netlist-query so typing continues cleanly.
+  await query.evaluate((el) => el.setSelectionRange(2, 2));
+  await page.locator("#netlist-next").click();
+  await expect(matches).toHaveText(`2 / ${total}`);
+  await expect(query).toBeFocused();
+  expect(await query.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([2, 2]);
+  await page.locator("#netlist-previous").click();
+  await expect(matches).toHaveText(`1 / ${total}`);
+  await expect(query).toBeFocused();
+  await page.keyboard.type("!");
+  await expect(query).toHaveValue("pl!ace");
+  await expect(query).toBeFocused();
+  await page.keyboard.press("Backspace");
+  await expect(query).toHaveValue("place");
+  await expect(matches).toHaveText(`1 / ${total}`);
+
+  // Shift+Enter during the pending 100 ms debounce immediately scans and lands on the last match.
+  await query.evaluate((el) => {
+    el.value = "place";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+  });
+  await expect(matches).toHaveText(`${total} / ${total}`);
+  await expect(query).toBeFocused();
+  await page.locator("#netlist-next").click();
+  await expect(matches).toHaveText(`1 / ${total}`);
+
+  // Escape during IME composition must not close the find bar.
+  await query.evaluate((el) => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator("#netlist-find")).toBeVisible();
+  await expect(query).toBeFocused();
+
+  // Wide multi-token match scrolls its combined segment bounds cleanly inside the source viewport.
+  await query.fill('@VERSION("0.4")');
+  await expect.poll(() => activeMatchText(page)).toBe('@VERSION("0.4")');
+  await expect(query).toBeFocused();
+  const wideBounds = await page.evaluate(() => {
+    const sourceRect = document.getElementById("source").getBoundingClientRect();
+    const marks = [...document.querySelectorAll("#source .file:not([hidden]) mark.find-match.find-current")];
+    const rects = marks.map((m) => m.getBoundingClientRect());
+    return {
+      count: rects.length,
+      left: Math.min(...rects.map((r) => r.left)),
+      right: Math.max(...rects.map((r) => r.right)),
+      sourceLeft: sourceRect.left,
+      sourceRight: sourceRect.right,
+    };
+  });
+  expect(wideBounds.count).toBeGreaterThan(1);
+  expect(wideBounds.left).toBeGreaterThanOrEqual(wideBounds.sourceLeft - 1);
+  expect(wideBounds.right).toBeLessThanOrEqual(wideBounds.sourceRight + 1);
+
+  // Restore "place" at 1 / total before optional screenshots and subsequent assertions.
+  await query.fill("place");
+  await expect(matches).toHaveText(`1 / ${total}`);
+  await expect(query).toBeFocused();
+
   // Optional review screenshots in light and dark UI themes when requested.
   if (info.project.name === "chromium" && process.env.RNL_FIND_REVIEW_DIR) {
     await fs.mkdir(process.env.RNL_FIND_REVIEW_DIR, { recursive: true });
@@ -104,11 +163,14 @@ test("non-virtualized source find keeps focus while typing across debounces, nav
   await page.locator("#rnl-only").uncheck();
   await expect(matches).toHaveText(`1 / ${total}`);
 
-  await query.focus();
+  // Tabbing onto a find-bar button and pressing Escape closes find without clearing canvas selection.
+  await page.locator("#netlist-next").focus();
+  await expect(page.locator("#netlist-next")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("#netlist-find")).toBeHidden();
   await expect(page.locator("#source mark.find-match")).toHaveCount(0);
   await expect(page.locator("#source")).toBeFocused();
+  await viewer.selected("instance M1 in amp");
 });
 
 test("virtualized source find keeps focus across debounced typing, existing selection, and row recycling", async ({ page, viewer }) => {
@@ -130,6 +192,7 @@ test("virtualized source find keeps focus across debounced typing, existing sele
   await expect(query).toHaveValue("suf");
 
   await page.keyboard.type("fix 12");
+  await expect.poll(() => activeMatchText(page)).toBe("suffix 12");
   await expect(matches).toHaveText(/^1 \/ \d+$/);
   await expect(query).toBeFocused();
   await expect(query).toHaveValue("suffix 12");

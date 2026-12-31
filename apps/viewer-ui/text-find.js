@@ -102,14 +102,17 @@ export class TextFind {
       this.timer = setTimeout(() => { this.timer = 0; void this.scan(); }, 100);
     });
     this.input.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); this.input.select(); }
-      if (e.key === "Enter" && !e.isComposing) {
-        e.preventDefault();
-        if (this.timer) { clearTimeout(this.timer); this.timer = 0; void this.scan(); }
-        else this.move(e.shiftKey ? -1 : 1);
-      }
+      if (e.key === "Enter") { e.preventDefault(); this.move(e.shiftKey ? -1 : 1); }
+    });
+    this.bar.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.close(); }
     });
+    for (const button of [this.previous, this.next]) {
+      button.addEventListener("mousedown", e => e.preventDefault());
+    }
     this.previous.addEventListener("click", () => this.move(-1));
     this.next.addEventListener("click", () => this.move(1));
     document.getElementById("netlist-find-close").addEventListener("click", () => this.close());
@@ -158,18 +161,26 @@ export class TextFind {
     this.rowStamp.set(el, stamp);
   }
   scrollHorizontally(view, row) {
-    const mark = row?.querySelector("mark.find-current");
-    if (!mark || !view?.source) return;
+    const marks = row?.querySelectorAll("mark.find-current");
+    if (!marks?.length || !view?.source) return;
     const sourceRect = view.source.getBoundingClientRect();
     if (sourceRect.width <= 0) return;
-    const markRect = mark.getBoundingClientRect();
+    let left = Infinity, right = -Infinity;
+    for (const mark of marks) {
+      const rect = mark.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      if (rect.left < left) left = rect.left;
+      if (rect.right > right) right = rect.right;
+    }
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return;
     const gutter = row.querySelector(".no")?.getBoundingClientRect().width ?? 0;
     const visibleLeft = Math.min(sourceRect.left + gutter + 8, sourceRect.left + sourceRect.width * 0.25);
     const visibleRight = sourceRect.right - 16;
-    if (markRect.left < visibleLeft) {
-      view.source.scrollLeft = Math.max(0, view.source.scrollLeft - (visibleLeft - markRect.left));
-    } else if (markRect.right > visibleRight) {
-      view.source.scrollLeft += markRect.right - visibleRight;
+    const visibleWidth = Math.max(0, visibleRight - visibleLeft);
+    if (right - left > visibleWidth || left < visibleLeft) {
+      view.source.scrollLeft = Math.max(0, view.source.scrollLeft + left - visibleLeft);
+    } else if (right > visibleRight) {
+      view.source.scrollLeft += right - visibleRight;
     }
   }
   changed(force = false) {
@@ -181,7 +192,7 @@ export class TextFind {
     this.clearHighlight();
     if (!this.bar.hidden) void this.scan();
   }
-  async scan() {
+  async scan(direction = 1) {
     clearTimeout(this.timer);
     this.timer = 0;
     const version = ++this.version, view = this.view(), query = this.input.value;
@@ -210,6 +221,7 @@ export class TextFind {
     }
     if (version !== this.version || this.bar.hidden || view !== this.view()) return;
     this.matches = matches;
+    this.index = direction < 0 && matches.length ? matches.length - 1 : 0;
     this.highlightedView = view;
     this.highlightEpoch++;
     for (const item of matches) {
@@ -222,6 +234,12 @@ export class TextFind {
     this.show();
   }
   move(by) {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = 0;
+      void this.scan(by);
+      return;
+    }
     if (!this.matches.length) return;
     this.index = (this.index + by + this.matches.length) % this.matches.length;
     this.show();
