@@ -157,6 +157,9 @@ TRANSLATION_STATUS = "{{translation-status}}"
 GLOSSARY = "{{glossary}}"
 PLAIN_ANALOG_BASE = "https://plain-analog.github.io/"
 PLAIN_ANALOG_BADGE = "{{plain-analog-badge}}"
+PLAIN_ANALOG_PILL = "{{plain-analog-pill}}"
+PLAIN_ANALOG_HERO_BADGE = "{{plain-analog-hero-badge}}"
+PLAIN_ANALOG_DT = "{{plain-analog-dt}}"
 GLOSSARY_KINDS = (("rnl", "Terms of RNL"), ("circuit", "Circuit design"), ("command", "Commands and labels"),
                   ("general", "General words"))
 # The homepage shows this many of the latest published entries; timeline.html has all of them.
@@ -985,8 +988,8 @@ def coverage(files, code):
     return found
 
 
-def plain_analog_badge(code):
-    """Footer ecosystem inclusion badge: Simplified Chinese on zh, English on all other locales."""
+def plain_analog_badge(code, lazy=True):
+    """40px ecosystem inclusion card: Simplified Chinese on zh, English on all other locales."""
     if code == "zh":
         href, light, dark, width, alt = (
             PLAIN_ANALOG_BASE + "zh/",
@@ -1003,12 +1006,44 @@ def plain_analog_badge(code):
             236,
             "Included in PlainAnalog Design Flow",
         )
+    loading = ' loading="lazy"' if lazy else ""
     return (
         f'<a class="eco-badge" href="{href}" rel="noopener">'
-        f'<img class="eco-badge-light" src="{light}" width="{width}" height="40" loading="lazy" decoding="async" alt="{alt}">'
-        f'<img class="eco-badge-dark" src="{dark}" width="{width}" height="40" loading="lazy" decoding="async" alt="{alt}">'
+        f'<img class="eco-badge-light" src="{light}" width="{width}" height="40"{loading} decoding="async" alt="{alt}">'
+        f'<img class="eco-badge-dark" src="{dark}" width="{width}" height="40"{loading} decoding="async" alt="{alt}">'
         f'</a>'
     )
+
+
+def plain_analog_pill(code):
+    """24px ecosystem inclusion pill for the top navigation bar."""
+    if code == "zh":
+        href, light, dark, width, alt = (
+            PLAIN_ANALOG_BASE + "zh/",
+            PLAIN_ANALOG_BASE + "badges/v1/included-zh-light.svg",
+            PLAIN_ANALOG_BASE + "badges/v1/included-zh-dark.svg",
+            146,
+            "PlainAnalog 收录",
+        )
+    else:
+        href, light, dark, width, alt = (
+            PLAIN_ANALOG_BASE,
+            PLAIN_ANALOG_BASE + "badges/v1/included-light.svg",
+            PLAIN_ANALOG_BASE + "badges/v1/included-dark.svg",
+            170,
+            "PlainAnalog Included",
+        )
+    return (
+        f'<a class="eco-badge eco-badge-pill" href="{href}" rel="noopener">'
+        f'<img class="eco-badge-light" src="{light}" width="{width}" height="24" decoding="async" alt="{alt}">'
+        f'<img class="eco-badge-dark" src="{dark}" width="{width}" height="24" decoding="async" alt="{alt}">'
+        f'</a>'
+    )
+
+
+def plain_analog_dt(code):
+    """Label for the PlainAnalog row in the homepage project titleblock."""
+    return "生态" if code == "zh" else "Ecosystem"
 
 
 def build_language(files, index, version, linux=False, macos=False, packages=False, local=False, local_packages=False,
@@ -1033,7 +1068,10 @@ def build_language(files, index, version, linux=False, macos=False, packages=Fal
                   "ai-translation-notice": I18N.ai_notice(code, page),
                   "viewer-tour": viewer_tour(code),
                   "glossary": glossary_html(code) if page == "glossary.html" else "",
-                  "plain-analog-badge": plain_analog_badge(code)}
+                  "plain-analog-badge": plain_analog_badge(code, lazy=True),
+                  "plain-analog-hero-badge": plain_analog_badge(code, lazy=False),
+                  "plain-analog-pill": plain_analog_pill(code),
+                  "plain-analog-dt": plain_analog_dt(code)}
         tokens.update({"nav-" + key: escape(I18N.message(code, key))
                        for key in ("intro", "tour", "spec", "packages", "gallery", "tools", "agents", "pages", "translation")})
         for key, value in tokens.items():
@@ -1199,6 +1237,10 @@ def build(version=None, incubating=False, online=False):
             errors.append("src/%s needs exactly one {{ai-translation-notice}} marker, right after its top bar" % page)
         if files[page].count(PLAIN_ANALOG_BADGE) != 1:
             errors.append("src/%s needs exactly one %s marker, in its footer" % (page, PLAIN_ANALOG_BADGE))
+        if files[page].count(PLAIN_ANALOG_PILL) != 1:
+            errors.append("src/%s needs exactly one %s marker, in its topbar" % (page, PLAIN_ANALOG_PILL))
+    if files["index.html"].count(PLAIN_ANALOG_HERO_BADGE) != 1 or files["index.html"].count(PLAIN_ANALOG_DT) != 1:
+        errors.append("src/index.html needs exactly one %s and %s marker in its titleblock" % (PLAIN_ANALOG_DT, PLAIN_ANALOG_HERO_BADGE))
     errors += check_examples(files, ex)
     errors += check_logo()
     if errors:
