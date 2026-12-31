@@ -39,8 +39,10 @@ test('Chinese UI and source use real glyphs; mixed text keeps native selection a
   await page.evaluate(()=>window.viewer.command('find-text'));
   await page.locator('#netlist-query').fill(selected.text);
   await expect(page.locator('#netlist-matches')).toContainText('1 /');
-  await expect.poll(()=>page.evaluate(()=>getSelection().toString())).toBe(selected.text);
+  await expect(page.locator('#netlist-query')).toBeFocused();
+  await expect.poll(()=>page.locator('#source mark.find-match.find-current').evaluateAll(els=>els.map(e=>e.textContent).join(''))).toBe(selected.text);
   await page.locator('#netlist-find-close').click();
+  await expect(page.locator('#source mark.find-match')).toHaveCount(0);
   await page.evaluate(()=>window.viewer.command('toggle-edit'));
   const editor = source.locator('textarea:visible');
   const mixed = '* abc中文\t电路XYZ\n* ' + '中文abc'.repeat(100) + '\n.end';

@@ -104,16 +104,22 @@ test("find searches the full file and follows file changes outside the DOM windo
   await expect(query).toBeFocused();
   await query.fill('suffix 1299');
   await expect(page.locator('#netlist-matches')).toHaveText('1 / 1');
+  await expect(query).toBeFocused();
   const row = await lineOf(page, 'suffix 1299');
   await expect.poll(() => viewer.within(viewer.line(row))).toBe(true);
-  expect(await page.evaluate(() => String(window.getSelection()))).toBe('suffix 1299');
+  expect(await page.evaluate(() => String(window.getSelection()))).toBe('');
+  expect(await viewer.line(row).locator('mark.find-match.find-current').evaluateAll(els => els.map(e => e.textContent).join(''))).toBe('suffix 1299');
   await showSource(page, 1);
   await query.fill('include 1000');
   await expect(page.locator('#netlist-matches')).toHaveText('1 / 1');
+  await expect(query).toBeFocused();
   const included = await lineOf(page, 'include 1000', 1);
   await expect.poll(() => viewer.within(viewer.line(included))).toBe(true);
+  expect(await viewer.line(included).locator('mark.find-match.find-current').evaluateAll(els => els.map(e => e.textContent).join(''))).toBe('include 1000');
   await query.press('Escape');
   await expect(page.locator('#netlist-find')).toBeHidden();
+  await expect(page.locator('#source mark.find-match')).toHaveCount(0);
+  await expect(page.locator('#source')).toBeFocused();
   expect(await page.locator('#source .file:not([hidden]) .ln').count()).toBeLessThan(300);
 });
 
