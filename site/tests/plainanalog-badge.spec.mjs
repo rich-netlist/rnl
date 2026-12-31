@@ -12,21 +12,7 @@ const PAGES = [
   "glossary.html",
 ];
 
-function stubSvg(width, height, label) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="6" fill="#eee"/><text x="10" y="${Math.round(height * 0.65)}" font-size="11">${label}</text></svg>`;
-}
-
-async function stubPlainAnalogBadges(page) {
-  await page.route("https://plain-analog.github.io/badges/v1/*.svg", (route) => {
-    const url = route.request().url();
-    const isZh = url.includes("-zh-");
-    const isCard = url.includes("card-included");
-    const w = isCard ? (isZh ? 227 : 236) : (isZh ? 146 : 170);
-    const h = isCard ? 40 : 24;
-    const body = stubSvg(w, h, isZh ? "PlainAnalog ZH" : "PlainAnalog EN");
-    return route.fulfill({ status: 200, contentType: "image/svg+xml", body });
-  });
-}
+const PUBLISHED_LOCALES = ["en", "zh", "de", "es", "fr", "ja", "ko", "zh-hant"];
 
 for (const cfg of [
   {
@@ -59,7 +45,6 @@ for (const cfg of [
   test(`${cfg.lang}: PlainAnalog topbar pill, titleblock card and footer card follow themes and fit 390px`, async ({ page }) => {
     const errors = [];
     page.on("pageerror", (err) => errors.push(err.message));
-    await stubPlainAnalogBadges(page);
     await page.route("https://rich-netlist.github.io/**", (route) => route.abort());
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`/${cfg.lang}/index.html`);
@@ -100,8 +85,10 @@ for (const cfg of [
       }
     }
 
-    // 1. System light (1440px desktop)
+    // 1. System light (1440px desktop), served via fixtures.mjs stub without external network
     await expectTheme("light");
+    expect(await pill.locator(".eco-badge-light").evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+    expect(await tbCard.locator(".eco-badge-light").evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
     // 2. System dark
@@ -135,7 +122,6 @@ for (const cfg of [
   });
 
   test(`${cfg.lang}: PlainAnalog topbar pill and footer badge appear on all 9 pages and standalone`, async ({ page }) => {
-    await stubPlainAnalogBadges(page);
     await page.route("https://rich-netlist.github.io/**", (route) => route.abort());
     await page.emulateMedia({ colorScheme: "light" });
 
@@ -152,25 +138,73 @@ for (const cfg of [
   });
 }
 
+test("all 8 published locales fit the topbar pill at 1241px and hide it at 1240px", async ({ page }) => {
+  await page.route("https://rich-netlist.github.io/**", (route) => route.abort());
+  await page.emulateMedia({ colorScheme: "light" });
+
+  for (const lang of PUBLISHED_LOCALES) {
+    await page.setViewportSize({ width: 1241, height: 900 });
+    await page.goto(`/${lang}/index.html`);
+    const pill = page.locator(".topbar .eco-badge-pill");
+    await expect(pill, `${lang} at 1241px`).toBeVisible();
+    const fits1241 = await page.locator(".topbar-in").evaluate((el) => {
+      const visible = [...el.children].filter((child) => getComputedStyle(child).display !== "none");
+      const pillRect = el.querySelector(".eco-badge-pill").getBoundingClientRect();
+      const pagesRect = el.querySelector("nav.pages").getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth &&
+        el.scrollWidth <= el.clientWidth + 0.5 &&
+        visible.every((child) => child.getBoundingClientRect().right <= innerWidth) &&
+        pillRect.right < pagesRect.left;
+    });
+    expect(fits1241, `${lang} topbar should fit at 1241px without overflow or overlap`).toBe(true);
+
+    await page.setViewportSize({ width: 1240, height: 900 });
+    await expect(pill, `${lang} at 1240px`).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${lang} at 1240px`).toBe(true);
+  }
+});
+
 test("PlainAnalog badges degrade gracefully when external badges are offline", async ({ page }) => {
   const errors = [];
+  const aborted = [];
   page.on("pageerror", (err) => errors.push(err.message));
-  await page.route("https://plain-analog.github.io/**", (route) => route.abort());
+  await page.route("https://plain-analog.github.io/**", (route) => {
+    aborted.push(route.request().url());
+    return route.abort();
+  });
   await page.route("https://rich-netlist.github.io/**", (route) => route.abort());
-  await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: "light" });
 
   for (const [lang, href] of [["en", "https://plain-analog.github.io/"], ["zh", "https://plain-analog.github.io/zh/"]]) {
+    const before = aborted.length;
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/${lang}/index.html`);
-    await expect(page.locator(".topbar .eco-badge-pill")).toBeHidden();
-    for (const sel of [".titleblock .tb-badge .eco-badge", "footer.foot .eco-badge"]) {
+
+    // Verify page.route() overrode fixtures.mjs context.route() and actually aborted the external badge fetch.
+    expect(aborted.length, `${lang} should hit page-level abort`).toBeGreaterThan(before);
+
+    for (const sel of [".topbar .eco-badge-pill", ".titleblock .tb-badge .eco-badge", "footer.foot .eco-badge"]) {
       const badge = page.locator(sel);
       await badge.scrollIntoViewIfNeeded();
-      await expect(badge).toHaveCount(1);
-      await expect(badge).toHaveAttribute("href", href);
-      await expect(badge.locator(".eco-badge-light")).toBeVisible();
-      await expect(badge.locator(".eco-badge-dark")).toBeHidden();
+      await expect(badge, `${lang} ${sel}`).toHaveCount(1);
+      await expect(badge, `${lang} ${sel}`).toHaveAttribute("href", href);
+      const light = badge.locator(".eco-badge-light");
+      await expect(light, `${lang} ${sel}`).toBeVisible();
+      await expect(badge.locator(".eco-badge-dark"), `${lang} ${sel}`).toBeHidden();
+      // Wait for lazy footer images to finish failing, and verify broken-image fallback does not clip alt text.
+      await expect.poll(() => light.evaluate((img) => img.complete), `${lang} ${sel}`).toBe(true);
+      const fallback = await light.evaluate((img) => ({
+        naturalWidth: img.naturalWidth,
+        lineHeight: getComputedStyle(img).lineHeight,
+        height: img.getBoundingClientRect().height,
+      }));
+      expect(fallback.naturalWidth, `${lang} ${sel}`).toBe(0);
+      expect(fallback.lineHeight, `${lang} ${sel}`).not.toBe("0px");
+      expect(fallback.height, `${lang} ${sel}`).toBeGreaterThan(0);
     }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator(".topbar .eco-badge-pill")).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   expect(errors).toEqual([]);

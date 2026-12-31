@@ -1033,7 +1033,7 @@ html[lang="en"] .fam { grid-template-columns: 108px 1fr; }
 .foot code { font-size: 12.5px; }
 .foot .brand-mark { font-size: 26px; }
 .eco-badge {
-  display: inline-block; line-height: 0; border-radius: 8px; text-decoration: none;
+  display: inline-block; border-radius: 8px; text-decoration: none;
   transition: opacity .15s, transform .15s;
 }
 .foot .eco-badge { margin-top: 14px; }
