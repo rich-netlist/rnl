@@ -11,7 +11,7 @@ Choose a checker or renderer for validation, and a viewer when the user wants to
 | an agent app with a browser panel | the [ephemeral Panel](#the-local-viewer-in-an-agents-browser-panel) | review a snapshot beside the chat and refresh it with `sync` after edits |
 | VS Code `1.90.0` or newer (or a compatible editor) | the [VS Code viewer](#the-vs-code-viewer) | the same page beside the netlist editor from the universal VSIX in the `viewer-v*` release |
 
-The CLI and npm package share a `core-vX.Y.Z` release. The language and Viewer have separate versions. For this guide use [Core 0.7.0](https://github.com/rich-netlist/rnl/releases/tag/core-v0.7.0), [Viewer 0.7.1](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.7.1) and [RNL 0.4 revision 4](https://github.com/rich-netlist/rnl/blob/spec-0.4-r4/spec/rnl-0.4.md). Check `rnl --version` and the Viewer's **Help › About RNL Viewer** when comparing results.
+The CLI and npm package share a `core-vX.Y.Z` release. The language and Viewer have separate versions. For this guide use [Core 0.7.1](https://github.com/rich-netlist/rnl/releases/tag/core-v0.7.1), [Viewer 0.7.2](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.7.2) and [RNL 0.4 revision 4](https://github.com/rich-netlist/rnl/blob/spec-0.4-r4/spec/rnl-0.4.md). Check `rnl --version` and the Viewer's **Help › About RNL Viewer** when comparing results.
 
 ## Standard package selection
 
@@ -64,7 +64,7 @@ Viewer keeps its own usage colors, visibility and selection preferences. View > 
 Directions starts off and remembers its state.
 
 For a [comment review](comments.md#reading-a-sketch), Core 0.7.0 supports
-`rnl render FILE -o DIR --comments` for all statuses. On `main`, use
+`rnl render FILE -o DIR --comments` for all statuses. In Core 0.7.1, use
 `--comment-status open|resolved|all` to enable marks and thread counts and
 select a status in one step. For example, `rnl render FILE -o DIR --comment-status open --png`
 shows only open threads. Check `rnl --help` for the option before using it.
@@ -93,12 +93,18 @@ manually maintained full-standard copy in this skill.
 
 ## The `rnl` command
 
-For a saved review on `main`, use
+For a saved review with Core 0.7.1, use
 `rnl comments FILE --summary --with-marks --with-context --json-out review.json`.
 For the ordinary records use `rnl comments FILE --json-out records.json`.
 See [review bundles](comments.md#review-bundles) for the fields, output protection
 and the equivalent `commentSummary` options in the runtime. Core 0.7.0 can
 print `rnl comments FILE --summary --json` to stdout.
+
+To inspect circuit structure with Core 0.7.1, run
+`rnl snapshot FILE --parts host,model`. On a usage, check `state` for
+effective priority and `definition_package` for the defining package and
+version. Local definitions omit the package. Read `effective_params`
+for values including defaults and use `params` for writeback.
 
 ### Format 3 manifests
 
@@ -129,20 +135,20 @@ rnl solve --manifest demo.zip -o solved
 
 ### Download a ready-to-run CLI
 
-These links select Core 0.7.0. Check the archive and the checksum file from the same release. The archives contain the executable, MIT, CC0 and OFL licences
+These links select Core 0.7.1. Check the archive and the checksum file from the same release. The archives contain the executable, MIT, CC0 and OFL licences
 and a font-metrics copyright notice. They need no Rust installation.
 
 | Platform | Archive |
 | --- | --- |
-| Windows x64 | [rnl-x86_64-pc-windows-msvc.zip](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-pc-windows-msvc.zip) |
-| Linux x86_64, static musl | [rnl-x86_64-unknown-linux-musl.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-unknown-linux-musl.tar.gz) |
-| macOS Apple Silicon | [rnl-aarch64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-aarch64-apple-darwin.tar.gz) |
-| macOS Intel | [rnl-x86_64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-apple-darwin.tar.gz) |
+| Windows x64 | [rnl-x86_64-pc-windows-msvc.zip](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-pc-windows-msvc.zip) |
+| Linux x86_64, static musl | [rnl-x86_64-unknown-linux-musl.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-unknown-linux-musl.tar.gz) |
+| macOS Apple Silicon | [rnl-aarch64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [rnl-x86_64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-apple-darwin.tar.gz) |
 
 Windows PowerShell, in an empty download directory (the C runtime is statically linked):
 
 ```powershell
-$base = 'https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0'
+$base = 'https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1'
 $archive = 'rnl-x86_64-pc-windows-msvc.zip'
 Invoke-WebRequest "$base/$archive" -OutFile $archive
 Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
@@ -165,7 +171,7 @@ case "$(uname -s):$(uname -m)" in
   Darwin:x86_64) target=x86_64-apple-darwin ;;
   *) echo 'No prebuilt CLI for this platform; build from source.' >&2; exit 1 ;;
 esac
-base=https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0
+base=https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1
 archive=rnl-$target.tar.gz
 curl -fL "$base/$archive" -o "$archive"
 curl -fL "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
@@ -189,10 +195,10 @@ downloads may require the quarantine removal above. Verify SHA256 before running
 
 ### Build from source
 
-With Rust 1.89 or later, for Core 0.7.0:
+To build Core 0.7.1 with Rust 1.89 or later, run the following commands.
 
 ```bash
-git clone --branch core-v0.7.0 --depth 1 https://github.com/rich-netlist/rnl
+git clone --branch core-v0.7.1 --depth 1 https://github.com/rich-netlist/rnl
 cd rnl
 cargo build --locked --release -p rnl-cli       # writes target/release/rnl
 target/release/rnl check my.sp
@@ -240,6 +246,11 @@ amp · language 0.4 · 4 groups
 
 Core 0.6.6 and later check the `circuit` field of generated records. A circuit mismatch skips the outdated layout and gives a hint. Inspect that layout with `rnl view FILE --ignore-circuit` or **Solve › Use Outdated Layouts**. A solver-input hash mismatch alone leaves the layout visible. Re-solve to update old checks (`sig2` replaces `sig1`). Remove the obsolete `layout` key from solver settings.
 
+In Core 0.7.1, `problem`, `solve` and `preview` merge repeated `--solver-opt`
+and `--solver-config` settings before checking related limits. For example,
+`--solver-opt limit=work --solver-opt work=1000` works in either order.
+If a key occurs twice, the later value wins.
+
 The solver's settings go in `--solver-config` as named parameters, such as `--solver-config 'limit="time",seconds=30'` (in Windows PowerShell 5.1, escape the inner double quotes because single-quoted arguments lose unescaped double quotes when passed to native programs: `--solver-config 'limit=\"time\",seconds=30'`), in a `@SOLVER-CONFIG(...)` statement of the file, or in the viewer under Solve > Settings; `rnl solver-defaults` lists them with their defaults. Two of them change how the default layout ranks the drawings it makes: `lines_order`, the order of what it compares after the rules (such as `crossings_and_bends`, `length`, `symbol_lines` and `area`; an item left out does not count), and `virtual_weight`, from 0 to 1 (0.5 by default), what a row or column counts when only virtual parts take it: the objects that are not in the netlist, such as supply and ground symbols and port tags; one that an instance of the netlist or a bundle takes counts 1.
 
 `rnl solve` and `rnl strip-generated` write each file in the encoding it was read in: UTF-8, or Latin-1 for a file that is not valid UTF-8. If the written text needs a character Latin-1 cannot hold, they write nothing and name the character; add `--encoding utf8` to write UTF-8 instead.
@@ -266,7 +277,7 @@ rnl upgrade old.sp --approximate -o upgraded    # also make choices that may cha
 The core as WebAssembly, for Node and browsers. It reads the same files, in memory.
 
 ```bash
-npm install --save-exact @rich-netlist/runtime@0.7.0
+npm install --save-exact @rich-netlist/runtime@0.7.1
 ```
 
 A complete checker, `check.mjs`; run it with `node check.mjs top.sp [outdir]`:
@@ -411,7 +422,7 @@ drawing when UI access is available before saying that the circuit loaded.
 The [desktop viewer](https://github.com/rich-netlist/rnl/tree/main/apps/desktop)
 reads local files by their paths, including dependencies. It draws, shows
 diagnostics and supports [preview, apply and save](#preview-apply-and-save).
-Check the [Viewer release notes](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.7.1) for the exact asset names and runtime requirements.
+Check the [Viewer release notes](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.7.2) for the exact asset names and runtime requirements.
 
 - Windows x64 offers a current-user installer, an MSI, a portable executable and a ZIP with public packages. The desktop app requires WebView2.
 - Linux x86_64 desktop builds use WebKitGTK 4.1 and an Ubuntu 22.04-compatible glibc. Choose an AppImage with or without public packages, or a Debian package with a separate public-package add-on.
@@ -554,7 +565,7 @@ when possible or launch a session with control enabled.
 
 ### Export a drawing with or without comments
 
-Viewer 0.7.1 omits comments by default. On `main`, Desktop, Web, Local and Panel
+Viewer 0.7.1 omits comments by default. In Viewer 0.7.2, Desktop, Web, Local and Panel
 use the core for SVG and PNG comment overlays. The menu and `export-svg` /
 `export-png` follow **Show comments**, the thread status filter and visible
 color layers by default. Floating cards and unposted drafts stay out of the image.
@@ -569,9 +580,9 @@ color layers by default. Floating cards and unposted drafts stay out of the imag
 
 ### Connect to an existing desktop window
 
-**Check the version first.** Viewer 0.7.1 supports [control at launch](#launch-with-control-enabled).
-The **File › Connect Agent…** menu, `/control/health` and Bearer authentication
-are in source builds from `main` for the next release after 0.7.1. Only the
+**Check the version first.** Viewer 0.7.1 requires [control at launch](#launch-with-control-enabled).
+Viewer 0.7.2 adds **File › Connect Agent…**, the authenticated health check
+at `/control/health` and Bearer authentication. Only the
 native desktop window offers the menu. A normal launch leaves the bridge off.
 
 1. Ask the user to choose **File › Connect Agent…** and click **Start Bridge**
@@ -597,7 +608,7 @@ Choose the surface where the user wants to work.
 
 | Surface | How to connect |
 | --- | --- |
-| Native desktop | Choose **File › Connect Agent…** on `main`, or launch `rnl-viewer --agent-control [FILE]`. Use the private control URL and key from the dialog or the startup line `control: URL token=TOKEN`. |
+| Native desktop | Choose **File › Connect Agent…** in Viewer 0.7.2, or launch `rnl-viewer --agent-control [FILE]`. Use the private control URL and key from the dialog or the startup line `control: URL token=TOKEN`. |
 | [VS Code](#the-vs-code-viewer) | In a trusted workspace, run **RNL: Start Agent Control**, open the Viewer tab and start a new integrated terminal. |
 | Agent browser sidebar | [Push a snapshot](#ephemeral-panel-mode-shellpanel-default) to `?shell=panel`. The sidebar uses short-lived Panel jobs. |
 
@@ -609,7 +620,7 @@ Linux (CentOS 7, RHEL 8 or 9) and headless Linux servers via `ssh -L`.
 
 ### Save a Viewer session
 
-Use the helper and Viewer from `main` for the workflows below. Check
+Use the bundled helper and Viewer 0.7.2 for the workflows below. Check
 `node scripts/panel.mjs --help` from the skill directory and confirm that
 `list-comments` advertises `withMarks` and `withContext`. An older helper
 may lack `session`, `review` and `sync`. Viewer 0.7.1 lacks the extended
@@ -719,8 +730,8 @@ prints JSON. For a command with arguments, use `--control URL ID` followed by
 `--arg KEY=VALUE` for text or the booleans `true` and `false`, or
 `--json KEY=JSON` to pass an exact JSON value, such as a number, array or object.
 
-For direct HTTP, send `X-RNL-Control: <TOKEN>` with every request. Builds from
-`main` also accept `Authorization: Bearer <TOKEN>` and support an authenticated
+For direct HTTP, send `X-RNL-Control: <TOKEN>` with every request. Viewer
+0.7.2 also accepts `Authorization: Bearer <TOKEN>` and supports an authenticated
 `GET /control/health` to read `ready` without queuing a command. Send JSON to
 `POST /control` with `Content-Type: application/json` (required, HTTP 415 if
 missing). On HTTP 202, use `GET /control/result?id=<ID>` to retrieve the answer
@@ -982,17 +993,18 @@ Use the returned `mountId` and `logicalPath` values for changes.
 
 ## The VS Code viewer
 
-Viewer 0.7.1 includes `RNL-Viewer-0.7.1-vscode.vsix` for VS Code 1.90 or newer and compatible editors. The universal extension bundles the four pinned public packages for offline use. Download the `.vsix` and verify it against `SHA256SUMS.txt`, then run **Extensions: Install from VSIX…** in VS Code or use the command below. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
+Viewer 0.7.2 includes `RNL-Viewer-0.7.2-vscode.vsix` for VS Code 1.90 or newer and compatible editors. The universal extension bundles the four pinned public packages for offline use. Download the `.vsix` and verify it against `SHA256SUMS.txt`, then run **Extensions: Install from VSIX…** in VS Code or use the command below. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
 
 ```sh
-code --install-extension "RNL-Viewer-0.7.1-vscode.vsix"
+code --install-extension "RNL-Viewer-0.7.2-vscode.vsix"
 ```
 
 Format 2 library manifests (`rnl.lib.json`, `<name>.rnl.lib.json`, or `rnl-library.json`) open via **Open in Viewer** without altering the default JSON editor. In a trusted workspace, run **RNL: Start Agent Control**, open a Viewer tab and start a new integrated terminal. The terminal receives `RNL_VIEWER_CONTROL_URL` and `RNL_VIEWER_CONTROL`. Keep the token private. **RNL: Stop Agent Control** ends the session.
 
-On `main` after Viewer 0.7.1, the extension shares the desktop bridge's
+In Viewer 0.7.2, the extension shares the desktop bridge's
 `GET /control/health` and `HEAD /control/health` checks and `Authorization: Bearer <TOKEN>`
-authentication. Use [session save](#save-a-viewer-session), or pass the URL
+authentication. Only the user can grant network access. The extension rejects
+`set-setting` with the key `network-access`. Use [session save](#save-a-viewer-session), or pass the URL
 explicitly to `exec`, `review` and `sync` in the new terminal. For example:
 
 ```sh
