@@ -679,7 +679,10 @@ mod tests {
             .collect();
         let scope = "https://github.com/rich-netlist/rnl/*";
         let allowed = serde_json::json!({ "identifier": "opener:allow-open-url", "allow": [
-            { "url": scope }, { "url": "https://rich-netlist.github.io/rnl/en/packages.html" }
+            { "url": scope },
+            { "url": "https://rich-netlist.github.io/rnl/en/packages.html" },
+            { "url": "https://plain-analog.github.io/" },
+            { "url": "https://plain-analog.github.io/zh/" }
         ] });
         assert_eq!(opener, [&allowed]);
 
@@ -687,5 +690,8 @@ mod tests {
         let page = include_str!("../../viewer-ui/updates.js");
         assert!(page.contains("\"https://api.github.com/repos/rich-netlist/rnl/releases?"));
         assert!(page.contains(&format!("\"{}releases\"", scope.trim_end_matches('*'))));
+        let commands = include_str!("../../viewer-ui/commands.js");
+        assert!(commands.contains("\"https://plain-analog.github.io/\""));
+        assert!(commands.contains("\"https://plain-analog.github.io/zh/\""));
     }
 }
