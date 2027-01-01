@@ -1892,6 +1892,7 @@ body.menubar-shown { grid-template-rows: auto minmax(0, 1fr) auto; }
   gap: 8px;
   min-height: 0;
   padding: 4px 16px 8px;
+  overflow-y: auto;
   overflow-wrap: anywhere;
 }
 .dialog-body p { margin: 0; }
@@ -2007,6 +2008,17 @@ body.menubar-shown { grid-template-rows: auto minmax(0, 1fr) auto; }
 .objective-together { font-size: 12px; min-height: 20px; }
 .dialog-name { font-weight: 600; }
 .dialog-body a { color: var(--accent); }
+.about-eco { display: flex; margin-top: 4px; }
+.about-eco-badge { display: inline-flex; align-self: flex-start; border-radius: 8px; text-decoration: none; }
+.about-eco-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.about-eco-badge img { display: block; max-width: 100%; height: auto; }
+.about-eco-badge .about-eco-dark { display: none; }
+:root[data-theme="dark"] .about-eco-badge .about-eco-light { display: none; }
+:root[data-theme="dark"] .about-eco-badge .about-eco-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .about-eco-badge .about-eco-light { display: none; }
+  :root:not([data-theme]) .about-eco-badge .about-eco-dark { display: block; }
+}
 .network-origin { margin: 2px 0; }
 .network-origin code {
   display: inline-block;

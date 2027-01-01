@@ -1,6 +1,6 @@
 RNL Viewer
 
-RNL Viewer is released under the MIT License, the first licence below. It embeds the fonts it draws texts in, Noto Sans SC Regular and Bold, and their metrics, which are released under the SIL Open Font License 1.1, the second licence below, after the fonts' copyright notice.
+RNL Viewer is released under the MIT License, the first licence below. It embeds the fonts it draws texts in, Noto Sans SC Regular and Bold, and their metrics, which are released under the SIL Open Font License 1.1, the second licence below, after the fonts' copyright notice. It also bundles the PlainAnalog Design Flow ecosystem badges shown in the About dialog, which are licensed under Creative Commons Attribution 4.0 International (CC-BY-4.0), noted third below.
 
 ----------------------------------------
 
@@ -63,3 +63,12 @@ This license becomes null and void if any of the above conditions are not met.
 DISCLAIMER
 
 THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
+
+----------------------------------------
+
+PlainAnalog Design Flow Badges
+
+Copyright (c) 2026 PlainAnalog Contributors
+Source: https://plain-analog.github.io/
+
+The bundled PlainAnalog Design Flow ecosystem badges (apps/viewer-ui/badges/) are licensed under the Creative Commons Attribution 4.0 International (CC-BY-4.0) license. Full legal code: https://creativecommons.org/licenses/by/4.0/legalcode

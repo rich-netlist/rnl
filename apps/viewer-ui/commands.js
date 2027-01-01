@@ -287,6 +287,40 @@ export function runCommand(id, options = {}) {
   }
 }
 
+/** Local PlainAnalog ecosystem card for the About dialog, adapting to active UI locale and theme. */
+function plainAnalogBadge() {
+  const zh = locale() === "zh-CN" || locale() === "zh";
+  const href = zh ? "https://plain-analog.github.io/zh/" : "https://plain-analog.github.io/";
+  const alt = zh ? "PlainAnalog 已收录" : "Included in PlainAnalog Design Flow";
+  const width = zh ? 227 : 236;
+  const variant = zh ? "card-included-zh" : "card-included";
+  const wrap = document.createElement("div");
+  wrap.className = "about-eco";
+  const link = document.createElement("a");
+  link.className = "about-eco-badge";
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  if (shell?.platform === "desktop" && shell.browse) {
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      void Promise.resolve().then(() => shell.browse(href)).catch(() => {});
+    });
+  }
+  for (const [theme, cls] of [["light", "about-eco-light"], ["dark", "about-eco-dark"]]) {
+    const img = document.createElement("img");
+    img.className = cls;
+    img.src = `badges/${variant}-${theme}.svg`;
+    img.width = width;
+    img.height = 40;
+    img.alt = alt;
+    img.decoding = "async";
+    link.append(img);
+  }
+  wrap.append(link);
+  return wrap;
+}
+
 /**
  * The About box, the same in every shell: the versions the shell gives (`buildInfo`), what the viewer does with the
  * files (written where they were read, or downloaded) and where the core runs. A shell that gives no versions and has
@@ -315,6 +349,7 @@ async function about() {
       : m`${m("The RNL core runs in this page as WebAssembly. Files opened from this computer are read here ")}${m("and sent nowhere; a URL's files are fetched from its server.")}`);
   }
   paragraphs.push(m("The drawing uses Noto Sans SC, copyright 2014–2021 Adobe, under the SIL Open Font License 1.1."));
+  paragraphs.push(plainAnalogBadge());
   await inform({ title: m("About RNL Viewer"), paragraphs });
 }
 
