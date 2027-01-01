@@ -55,5 +55,5 @@ SPDX-License-Identifier = "CC0-1.0"
 # PlainAnalog ecosystem badges displayed in the Viewer About dialog.
 [[annotations]]
 path = "apps/viewer-ui/badges/**"
-SPDX-FileCopyrightText = "2026 PlainAnalog"
+SPDX-FileCopyrightText = "2026 PlainAnalog Contributors"
 SPDX-License-Identifier = "CC-BY-4.0"
