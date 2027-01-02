@@ -337,7 +337,7 @@ Cada paquete se incluye en el encabezado mediante `@USE-PACKAGE(name="...", vers
 |rnl-std-semantics|Las definiciones semánticas de estructuras de circuito y de sus dibujos por defecto.|
 |rnl-std-functional|Modelos de comportamiento: amplificadores operacionales, comparadores, amplificadores, transconductores, ADC, DAC y modulador chopper, con variantes *_SUPPLY dotadas de pines vp (arriba) y vn (abajo) en cuadrícula entera.|
 |rnl-std-rf|Componentes de RF: el inductor con toma central y la bobina en T.|
-|rnl-std-logic|Puertas, búfer, inversor, celda de retardo y biestables D.|
+|rnl-std-logic|Puertas, búferes, inversores, celdas de retardo, multiplexores, biestables, latches y celdas de nivel fijo.|
 |rnl-std-signal-flow|Componentes virtuales ideales de flujo de señal y sus símbolos: sumador, restador, multiplicador, integradores de tiempo continuo y de tiempo discreto, cuantizador y retardo unitario.|
 |rnl-std-no-labels|Oculta las etiquetas por defecto de los símbolos estándar, pensado para archivos que escriben sus propias etiquetas (16.3).|
 |rnl-std-no-instance-labels|Oculta únicamente las etiquetas por defecto de las instancias; permanecen los nombres de red que muestran las tierras, las alimentaciones, las marcas de polarización, las etiquetas de puerto y las etiquetas de red (16.3).|
@@ -470,8 +470,10 @@ Los pines se enumeran según el terminal o rol que vinculan; `pin` (`p`) designa
 |---|---|---|
 |**rnl-std-basic**|||
 |`$RESISTOR`|`p` `n`|Una resistencia.|
+|`$RESISTOR_3TERM`|`p` `n` `sub`|Una resistencia con una placa de sustrato independiente a la izquierda.|
 |`$VARIABLE_RESISTOR`|`p` `n`|Una resistencia variable: una resistencia atravesada por una flecha.|
 |`$CAPACITOR`|`p` `n`|Un condensador.|
+|`$CAPACITOR_3TERM`|`p` `n` `sub`|Un condensador con una placa de sustrato independiente a la izquierda.|
 |`$VARIABLE_CAPACITOR`|`p` `n`|Un condensador variable: un condensador atravesado por una flecha.|
 |`$INDUCTOR`|`p` `n`|Un inductor.|
 |`$VARIABLE_INDUCTOR`|`p` `n`|Un inductor variable: un inductor atravesado por una flecha.|
@@ -532,7 +534,9 @@ Los pines se enumeran según el terminal o rol que vinculan; `pin` (`p`) designa
 |`$PDMOS`|`d` `g` `s`|Un transistor DMOS de tipo P de tres pines, con el sustrato sin dibujar.|
 |`$PDMOS_4TERM`|`d` `g` `s` `b`|Un transistor DMOS de tipo P con su pin de sustrato alineado con el drenador y la fuente.|
 |`$NPN`|`c` `b` `e`|Un transistor bipolar NPN, con el sustrato sin dibujar.|
+|`$NPN_4TERM`|`c` `b` `e` `s`|Un transistor bipolar NPN con el contacto de sustrato a la derecha.|
 |`$PNP`|`c` `b` `e`|Un transistor bipolar PNP, con el sustrato sin dibujar.|
+|`$PNP_4TERM`|`c` `b` `e` `s`|Un transistor bipolar PNP con el contacto de sustrato a la derecha.|
 |`$NJFET`|`d` `g` `s`|Un JFET de canal N, con la flecha de puerta apuntando hacia el canal.|
 |`$PJFET`|`d` `g` `s`|Un JFET de canal P, con la flecha de puerta apuntando hacia fuera del canal.|
 |`$UJT`|`e` `b1` `b2`|Un transistor uniunión (UJT), con b2 arriba y b1 abajo.|
@@ -589,6 +593,11 @@ Los pines se enumeran según el terminal o rol que vinculan; `pin` (`p`) designa
 |`$D_FLIP_FLOP`|`d` `ck` `q` `qb`|Un biestable D con la salida Q y su complemento: d, ck, q, qb.|
 |`$D_FLIP_FLOP_Q_ONLY`|`d` `ck` `q`|Un biestable D solo con la salida Q: d, ck, q.|
 |`$D_FLIP_FLOP_WITH_RESET`|`d` `ck` `rst` `q` `qb`|Un biestable D con reinicio: d, ck, rst, q, qb.|
+|`$MUX_2TO1`|`i0` `i1` `s` `y`|Un multiplexor 2:1. Selecciona i0 si s = 0 e i1 si s = 1.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N`|`d` `ck` `rst_n` `q`|Un biestable D de flanco ascendente con una sola salida Q. Un nivel bajo en rst_n pone Q a cero de forma asíncrona.|
+|`$D_LATCH_Q_ONLY`|`d` `en` `q`|Un latch D con una sola salida Q. Mientras en = 1, Q sigue a la entrada d.|
+|`$TIE_HIGH`|`y`|Una celda que mantiene la salida y en 1 lógico.|
+|`$TIE_LOW`|`y`|Una celda que mantiene la salida y en 0 lógico.|
 |`$AND_2INPUT_SUPPLY`|`a` `b` `y` `vp` `vn`|Una puerta AND de 2 entradas con pines de alimentación: a, b, y, vp, vn.|
 |`$AND_3INPUT_SUPPLY`|`a` `b` `c` `y` `vp` `vn`|Una puerta AND de 3 entradas con pines de alimentación: a, b, c, y, vp, vn.|
 |`$AND_4INPUT_SUPPLY`|`a` `b` `c` `d` `y` `vp` `vn`|Una puerta AND de 4 entradas con pines de alimentación: a, b, c, d, y, vp, vn.|
@@ -613,6 +622,11 @@ Los pines se enumeran según el terminal o rol que vinculan; `pin` (`p`) designa
 |`$D_FLIP_FLOP_SUPPLY`|`d` `ck` `q` `qb` `vp` `vn`|Un biestable D con pines de alimentación: d, ck, q, qb, vp, vn.|
 |`$D_FLIP_FLOP_Q_ONLY_SUPPLY`|`d` `ck` `q` `vp` `vn`|Un biestable D solo con Q y pines de alimentación: d, ck, q, vp, vn.|
 |`$D_FLIP_FLOP_WITH_RESET_SUPPLY`|`d` `ck` `rst` `q` `qb` `vp` `vn`|Un biestable D con reinicio y pines de alimentación (vp y vn alineados en x = 0): d, ck, rst, q, qb, vp, vn.|
+|`$MUX_2TO1_SUPPLY`|`i0` `i1` `s` `y` `vp` `vn`|Un multiplexor 2:1 con pines de alimentación. Selecciona i0 si s = 0 e i1 si s = 1.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY`|`d` `ck` `rst_n` `q` `vp` `vn`|Un biestable D con pines de alimentación de flanco ascendente con una sola salida Q. Un nivel bajo en rst_n pone Q a cero de forma asíncrona.|
+|`$D_LATCH_Q_ONLY_SUPPLY`|`d` `en` `q` `vp` `vn`|Un latch D con pines de alimentación con una sola salida Q. Mientras en = 1, Q sigue a la entrada d.|
+|`$TIE_HIGH_SUPPLY`|`y` `vp` `vn`|Una celda con pines de alimentación que mantiene la salida y en 1 lógico.|
+|`$TIE_LOW_SUPPLY`|`y` `vp` `vn`|Una celda con pines de alimentación que mantiene la salida y en 0 lógico.|
 |**rnl-std-signal-flow**|||
 |`$ADDER_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|El símbolo de `$ADDER`: un círculo sumador con puntas de flecha en sus patillas de entrada a (in1) y b (in2), y salida y (out).|
 |`$SUBTRACTOR_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|El símbolo de `$SUBTRACTOR`: un círculo sumador con + en el centro y - en el exterior junto a su entrada negativa b (in2), entradas a (in1) y b (in2), y salida y (out).|

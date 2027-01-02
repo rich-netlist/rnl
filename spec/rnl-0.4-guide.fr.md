@@ -337,7 +337,7 @@ Chacun est déclaré dans l’en-tête avec `@USE-PACKAGE(name="...", version="0
 |rnl-std-semantics|Les définitions sémantiques des structures de circuit et de leurs dessins par défaut.|
 |rnl-std-functional|Modèles comportementaux : amplificateurs opérationnels, comparateurs, amplificateurs, transconducteurs, CAN, CNA et modulateur hacheur, avec des variantes *_SUPPLY dotées des broches vp (en haut) et vn (en bas) sur des points de grille entiers.|
 |rnl-std-rf|Composants RF : l’inductance à prise médiane et le T-coil.|
-|rnl-std-logic|Portes logiques, tampon, inverseur, cellule de retard et bascules D.|
+|rnl-std-logic|Portes logiques, tampons, inverseurs, cellules de retard, multiplexeurs, bascules, verrous et cellules à niveau fixe.|
 |rnl-std-signal-flow|Composants virtuels idéaux de flux de signal et leurs symboles : additionneur, soustracteur, multiplieur, intégrateurs à temps continu et à temps discret, quantificateur et retard unitaire.|
 |rnl-std-no-labels|Masque les étiquettes par défaut des symboles standards, pour les fichiers qui écrivent les leurs (16.3).|
 |rnl-std-no-instance-labels|Masque uniquement les étiquettes par défaut des instances ; les noms de nets que dessinent les masses, alimentations, marques de polarisation, étiquettes de port et étiquettes de net demeurent visibles (16.3).|
@@ -470,8 +470,10 @@ Les broches sont énumérées selon la borne ou le rôle qu’elles lient ; `p
 |---|---|---|
 |**rnl-std-basic**|||
 |`$RESISTOR`|`p` `n`|Une résistance.|
+|`$RESISTOR_3TERM`|`p` `n` `sub`|Une résistance avec une plaque de substrat séparée à gauche.|
 |`$VARIABLE_RESISTOR`|`p` `n`|Une résistance variable : une résistance traversée par une flèche.|
 |`$CAPACITOR`|`p` `n`|Un condensateur.|
+|`$CAPACITOR_3TERM`|`p` `n` `sub`|Un condensateur avec une plaque de substrat séparée à gauche.|
 |`$VARIABLE_CAPACITOR`|`p` `n`|Un condensateur variable : un condensateur traversé par une flèche.|
 |`$INDUCTOR`|`p` `n`|Une inductance.|
 |`$VARIABLE_INDUCTOR`|`p` `n`|Une inductance variable : une inductance traversée par une flèche.|
@@ -532,7 +534,9 @@ Les broches sont énumérées selon la borne ou le rôle qu’elles lient ; `p
 |`$PDMOS`|`d` `g` `s`|Un transistor DMOS de type P à trois broches, son substrat non dessiné.|
 |`$PDMOS_4TERM`|`d` `g` `s` `b`|Un transistor DMOS de type P avec sa broche de substrat alignée sur drain et source.|
 |`$NPN`|`c` `b` `e`|Un transistor bipolaire NPN, son substrat non dessiné.|
+|`$NPN_4TERM`|`c` `b` `e` `s`|Un transistor bipolaire NPN avec contact de substrat à droite.|
 |`$PNP`|`c` `b` `e`|Un transistor bipolaire PNP, son substrat non dessiné.|
+|`$PNP_4TERM`|`c` `b` `e` `s`|Un transistor bipolaire PNP avec contact de substrat à droite.|
 |`$NJFET`|`d` `g` `s`|Un JFET à canal N, sa flèche de grille pointant vers le canal.|
 |`$PJFET`|`d` `g` `s`|Un JFET à canal P, sa flèche de grille pointant à l’opposé du canal.|
 |`$UJT`|`e` `b1` `b2`|Un transistor unijonction (UJT), b2 en haut et b1 en bas.|
@@ -589,6 +593,11 @@ Les broches sont énumérées selon la borne ou le rôle qu’elles lient ; `p
 |`$D_FLIP_FLOP`|`d` `ck` `q` `qb`|Une bascule D avec la sortie Q et son complément : d, ck, q, qb.|
 |`$D_FLIP_FLOP_Q_ONLY`|`d` `ck` `q`|Une bascule D avec la sortie Q uniquement : d, ck, q.|
 |`$D_FLIP_FLOP_WITH_RESET`|`d` `ck` `rst` `q` `qb`|Une bascule D avec réinitialisation : d, ck, rst, q, qb.|
+|`$MUX_2TO1`|`i0` `i1` `s` `y`|Un multiplexeur 2 vers 1. Il sélectionne i0 si s = 0 et i1 si s = 1.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N`|`d` `ck` `rst_n` `q`|Une bascule D sur front montant à sortie Q seule. Un niveau bas sur rst_n remet Q à zéro de façon asynchrone.|
+|`$D_LATCH_Q_ONLY`|`d` `en` `q`|Un verrou D à sortie Q seule. Q suit d lorsque le signal en est au niveau haut.|
+|`$TIE_HIGH`|`y`|Une cellule qui maintient la sortie y à 1.|
+|`$TIE_LOW`|`y`|Une cellule qui maintient la sortie y à 0.|
 |`$AND_2INPUT_SUPPLY`|`a` `b` `y` `vp` `vn`|Une porte ET à 2 entrées avec broches d’alimentation : a, b, y, vp, vn.|
 |`$AND_3INPUT_SUPPLY`|`a` `b` `c` `y` `vp` `vn`|Une porte ET à 3 entrées avec broches d’alimentation : a, b, c, y, vp, vn.|
 |`$AND_4INPUT_SUPPLY`|`a` `b` `c` `d` `y` `vp` `vn`|Une porte ET à 4 entrées avec broches d’alimentation : a, b, c, d, y, vp, vn.|
@@ -613,6 +622,11 @@ Les broches sont énumérées selon la borne ou le rôle qu’elles lient ; `p
 |`$D_FLIP_FLOP_SUPPLY`|`d` `ck` `q` `qb` `vp` `vn`|Une bascule D avec broches d’alimentation : d, ck, q, qb, vp, vn.|
 |`$D_FLIP_FLOP_Q_ONLY_SUPPLY`|`d` `ck` `q` `vp` `vn`|Une bascule D avec Q uniquement et broches d’alimentation : d, ck, q, vp, vn.|
 |`$D_FLIP_FLOP_WITH_RESET_SUPPLY`|`d` `ck` `rst` `q` `qb` `vp` `vn`|Une bascule D avec réinitialisation et broches d’alimentation (vp et vn alignées en x = 0) : d, ck, rst, q, qb, vp, vn.|
+|`$MUX_2TO1_SUPPLY`|`i0` `i1` `s` `y` `vp` `vn`|Un multiplexeur 2 vers 1 avec broches d’alimentation. Il sélectionne i0 si s = 0 et i1 si s = 1.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY`|`d` `ck` `rst_n` `q` `vp` `vn`|Une bascule D sur front montant avec broches d’alimentation à sortie Q seule. Un niveau bas sur rst_n remet Q à zéro de façon asynchrone.|
+|`$D_LATCH_Q_ONLY_SUPPLY`|`d` `en` `q` `vp` `vn`|Un verrou D avec broches d’alimentation à sortie Q seule. Q suit d lorsque le signal en est au niveau haut.|
+|`$TIE_HIGH_SUPPLY`|`y` `vp` `vn`|Une cellule avec broches d’alimentation qui maintient la sortie y à 1.|
+|`$TIE_LOW_SUPPLY`|`y` `vp` `vn`|Une cellule avec broches d’alimentation qui maintient la sortie y à 0.|
 |**rnl-std-signal-flow**|||
 |`$ADDER_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|Le symbole de `$ADDER` : un cercle sommateur avec pointes de flèche sur ses pattes d’entrée a (in1) et b (in2), et sortie y (out).|
 |`$SUBTRACTOR_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|Le symbole de `$SUBTRACTOR` : un cercle sommateur avec + au centre et - à l’extérieur près de son entrée négative b (in2), entrées a (in1) et b (in2), et sortie y (out).|

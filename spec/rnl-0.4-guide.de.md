@@ -337,7 +337,7 @@ Jedes wird im Kopfeintrag mit `@USE-PACKAGE(name="...", version="0.4");` benannt
 |rnl-std-semantics|Die semantischen Definitionen von Schaltungsstrukturen und deren Standardzeichnungen.|
 |rnl-std-functional|Verhaltensmodelle: Operationsverstärker, Komparatoren, Verstärker, Transkonduktanzverstärker, ADC, DAC und Chopper-Modulator, mit *_SUPPLY-Varianten, deren vp- (oben) und vn-Pins (unten) auf dem ganzzahligen Raster liegen.|
 |rnl-std-rf|HF-Bauteile: die Induktivität mit Mittelanzapfung und die T-Spule.|
-|rnl-std-logic|Gatter, Puffer, Inverter, Verzögerungszelle und D-Flipflops.|
+|rnl-std-logic|Gatter, Puffer, Inverter, Verzögerungszellen, Multiplexer, Flipflops, Latches und Tie-Zellen.|
 |rnl-std-signal-flow|Ideale virtuelle Signalfluss-Bauteile und ihre Symbole: Addierer, Subtrahierer, Multiplizierer, zeitkontinuierlicher und zeitdiskreter Integrator, Quantisierer und Einheitsverzögerung.|
 |rnl-std-no-labels|Blendet die Standardbeschriftungen der Standardsymbole aus, für eine Datei, die eigene schreibt (16.3).|
 |rnl-std-no-instance-labels|Blendet nur die Standardbeschriftungen von Instanzen aus; die Netznamen, die Massen, Versorgungen, Bias-Markierungen, Port-Markierungen und Netzbeschriftungen zeichnen, bleiben erhalten (16.3).|
@@ -470,8 +470,10 @@ Pins werden nach dem Anschluss oder der Rolle aufgeführt, die sie binden; `pin`
 |---|---|---|
 |**rnl-std-basic**|||
 |`$RESISTOR`|`p` `n`|Ein Widerstand.|
+|`$RESISTOR_3TERM`|`p` `n` `sub`|Ein Widerstand mit separater Substratplatte links.|
 |`$VARIABLE_RESISTOR`|`p` `n`|Ein veränderlicher Widerstand: ein Widerstand mit einem Pfeil hindurch.|
 |`$CAPACITOR`|`p` `n`|Ein Kondensator.|
+|`$CAPACITOR_3TERM`|`p` `n` `sub`|Ein Kondensator mit separater Substratplatte links.|
 |`$VARIABLE_CAPACITOR`|`p` `n`|Ein veränderlicher Kondensator: ein Kondensator mit einem Pfeil hindurch.|
 |`$INDUCTOR`|`p` `n`|Eine Induktivität.|
 |`$VARIABLE_INDUCTOR`|`p` `n`|Eine veränderliche Induktivität: eine Induktivität mit einem Pfeil hindurch.|
@@ -532,7 +534,9 @@ Pins werden nach dem Anschluss oder der Rolle aufgeführt, die sie binden; `pin`
 |`$PDMOS`|`d` `g` `s`|Ein dreipoliger p-Kanal-DMOS-Transistor ohne gezeichneten Bulk.|
 |`$PDMOS_4TERM`|`d` `g` `s` `b`|Ein p-Kanal-DMOS-Transistor mit zu Drain und Source ausgerichtetem Bulk-Pin.|
 |`$NPN`|`c` `b` `e`|Ein NPN-Bipolartransistor ohne gezeichnetes Substrat.|
+|`$NPN_4TERM`|`c` `b` `e` `s`|Ein NPN-Bipolartransistor mit Substratanschluss rechts.|
 |`$PNP`|`c` `b` `e`|Ein PNP-Bipolartransistor ohne gezeichnetes Substrat.|
+|`$PNP_4TERM`|`c` `b` `e` `s`|Ein PNP-Bipolartransistor mit Substratanschluss rechts.|
 |`$NJFET`|`d` `g` `s`|Ein n-Kanal-JFET, dessen Gate-Pfeil auf den Kanal zeigt.|
 |`$PJFET`|`d` `g` `s`|Ein p-Kanal-JFET, dessen Gate-Pfeil vom Kanal wegzeigt.|
 |`$UJT`|`e` `b1` `b2`|Ein Unijunction-Transistor (UJT), b2 oben und b1 unten.|
@@ -589,6 +593,11 @@ Pins werden nach dem Anschluss oder der Rolle aufgeführt, die sie binden; `pin`
 |`$D_FLIP_FLOP`|`d` `ck` `q` `qb`|Ein D-Flipflop mit dem Ausgang Q und seinem Komplement: d, ck, q, qb.|
 |`$D_FLIP_FLOP_Q_ONLY`|`d` `ck` `q`|Ein D-Flipflop nur mit dem Ausgang Q: d, ck, q.|
 |`$D_FLIP_FLOP_WITH_RESET`|`d` `ck` `rst` `q` `qb`|Ein D-Flipflop mit Reset: d, ck, rst, q, qb.|
+|`$MUX_2TO1`|`i0` `i1` `s` `y`|Ein 2:1-Multiplexer. Bei s = 0 ist i0 gewählt, bei s = 1 ist i1 gewählt.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N`|`d` `ck` `rst_n` `q`|Ein D-Flipflop mit steigender Taktflanke. Bei rst_n = 0 wird der einzige Ausgang Q asynchron zurückgesetzt.|
+|`$D_LATCH_Q_ONLY`|`d` `en` `q`|Ein D-Latch. Der einzige Ausgang Q folgt dem Eingang d, solange en = 1 ist.|
+|`$TIE_HIGH`|`y`|Eine Tie-Zelle, die y auf logisch 1 hält.|
+|`$TIE_LOW`|`y`|Eine Tie-Zelle, die y auf logisch 0 hält.|
 |`$AND_2INPUT_SUPPLY`|`a` `b` `y` `vp` `vn`|Ein AND-Gatter mit 2 Eingängen und Versorgungs-Pins: a, b, y, vp, vn.|
 |`$AND_3INPUT_SUPPLY`|`a` `b` `c` `y` `vp` `vn`|Ein AND-Gatter mit 3 Eingängen und Versorgungs-Pins: a, b, c, y, vp, vn.|
 |`$AND_4INPUT_SUPPLY`|`a` `b` `c` `d` `y` `vp` `vn`|Ein AND-Gatter mit 4 Eingängen und Versorgungs-Pins: a, b, c, d, y, vp, vn.|
@@ -613,6 +622,11 @@ Pins werden nach dem Anschluss oder der Rolle aufgeführt, die sie binden; `pin`
 |`$D_FLIP_FLOP_SUPPLY`|`d` `ck` `q` `qb` `vp` `vn`|Ein D-Flipflop mit Versorgungs-Pins: d, ck, q, qb, vp, vn.|
 |`$D_FLIP_FLOP_Q_ONLY_SUPPLY`|`d` `ck` `q` `vp` `vn`|Ein D-Flipflop nur mit Q und Versorgungs-Pins: d, ck, q, vp, vn.|
 |`$D_FLIP_FLOP_WITH_RESET_SUPPLY`|`d` `ck` `rst` `q` `qb` `vp` `vn`|Ein D-Flipflop mit Reset und Versorgungs-Pins (vp und vn ausgerichtet bei x = 0): d, ck, rst, q, qb, vp, vn.|
+|`$MUX_2TO1_SUPPLY`|`i0` `i1` `s` `y` `vp` `vn`|Ein 2:1-Multiplexer mit Versorgungs-Pins. Bei s = 0 ist i0 gewählt, bei s = 1 ist i1 gewählt.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY`|`d` `ck` `rst_n` `q` `vp` `vn`|Ein D-Flipflop mit Versorgungs-Pins mit steigender Taktflanke. Bei rst_n = 0 wird der einzige Ausgang Q asynchron zurückgesetzt.|
+|`$D_LATCH_Q_ONLY_SUPPLY`|`d` `en` `q` `vp` `vn`|Ein D-Latch mit Versorgungs-Pins. Der einzige Ausgang Q folgt dem Eingang d, solange en = 1 ist.|
+|`$TIE_HIGH_SUPPLY`|`y` `vp` `vn`|Eine Tie-Zelle mit Versorgungs-Pins, die y auf logisch 1 hält.|
+|`$TIE_LOW_SUPPLY`|`y` `vp` `vn`|Eine Tie-Zelle mit Versorgungs-Pins, die y auf logisch 0 hält.|
 |**rnl-std-signal-flow**|||
 |`$ADDER_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|Das Symbol von `$ADDER`: ein Summierkreis mit Pfeilspitzen an seinen Eingangsleitungen a (in1) und b (in2) sowie dem Ausgang y (out).|
 |`$SUBTRACTOR_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|Das Symbol von `$SUBTRACTOR`: ein Summierkreis mit + in der Mitte und - außen an seinem negativen Eingang b (in2), den Eingängen a (in1) und b (in2) sowie dem Ausgang y (out).|
