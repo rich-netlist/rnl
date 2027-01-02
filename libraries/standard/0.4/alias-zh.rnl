@@ -201,8 +201,10 @@
   @ALIAS("$注释", "$note");
   @ALIAS("$灰色", "$grey");
   @ALIAS("$电阻", "$RESISTOR");
+  @ALIAS("$三端电阻", "$RESISTOR_3TERM");
   @ALIAS("$可变电阻", "$VARIABLE_RESISTOR");
   @ALIAS("$电容", "$CAPACITOR");
+  @ALIAS("$三端电容", "$CAPACITOR_3TERM");
   @ALIAS("$可变电容", "$VARIABLE_CAPACITOR");
   @ALIAS("$电感", "$INDUCTOR");
   @ALIAS("$可变电感", "$VARIABLE_INDUCTOR");
@@ -288,7 +290,9 @@
   @ALIAS("$P型DMOS", "$PDMOS");
   @ALIAS("$四端子P型DMOS", "$PDMOS_4TERM");
   @ALIAS("$NPN三极管", "$NPN");
+  @ALIAS("$四端NPN三极管", "$NPN_4TERM");
   @ALIAS("$PNP三极管", "$PNP");
+  @ALIAS("$四端PNP三极管", "$PNP_4TERM");
   @ALIAS("$N型JFET", "$NJFET");
   @ALIAS("$P型JFET", "$PJFET");
   @ALIAS("$单结晶体管", "$UJT");
@@ -341,6 +345,11 @@
   @ALIAS("$D触发器", "$D_FLIP_FLOP");
   @ALIAS("$单输出D触发器", "$D_FLIP_FLOP_Q_ONLY");
   @ALIAS("$带复位D触发器", "$D_FLIP_FLOP_WITH_RESET");
+  @ALIAS("$二选一多路选择器", "$MUX_2TO1");
+  @ALIAS("$低有效复位单输出D触发器", "$D_FLIP_FLOP_Q_ONLY_RESET_N");
+  @ALIAS("$单输出D锁存器", "$D_LATCH_Q_ONLY");
+  @ALIAS("$固定高电平", "$TIE_HIGH");
+  @ALIAS("$固定低电平", "$TIE_LOW");
   @ALIAS("$延迟单元", "$DELAY_CELL");
   @ALIAS("$带电源二输入与门", "$AND_2INPUT_SUPPLY");
   @ALIAS("$带电源三输入与门", "$AND_3INPUT_SUPPLY");
@@ -365,6 +374,11 @@
   @ALIAS("$带电源D触发器", "$D_FLIP_FLOP_SUPPLY");
   @ALIAS("$带电源单输出D触发器", "$D_FLIP_FLOP_Q_ONLY_SUPPLY");
   @ALIAS("$带电源带复位D触发器", "$D_FLIP_FLOP_WITH_RESET_SUPPLY");
+  @ALIAS("$带电源二选一多路选择器", "$MUX_2TO1_SUPPLY");
+  @ALIAS("$带电源低有效复位单输出D触发器", "$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY");
+  @ALIAS("$带电源单输出D锁存器", "$D_LATCH_Q_ONLY_SUPPLY");
+  @ALIAS("$带电源固定高电平", "$TIE_HIGH_SUPPLY");
+  @ALIAS("$带电源固定低电平", "$TIE_LOW_SUPPLY");
   @ALIAS("$带电源延迟单元", "$DELAY_CELL_SUPPLY");
   @ALIAS("$加法器符号", "$ADDER_SYMBOL");
   @ALIAS("$减法器符号", "$SUBTRACTOR_SYMBOL");

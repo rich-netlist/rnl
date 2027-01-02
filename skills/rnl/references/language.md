@@ -339,7 +339,7 @@ Each is named in the header with `@USE-PACKAGE(name="...", version="0.4");`.
 |rnl-std-semantics|The semantic definitions of circuit structures and of their default drawings.|
 |rnl-std-functional|Behavioral models: op-amps, comparators, amplifiers, transconductors, ADC, DAC and chopper modulator, with *_SUPPLY variants carrying integer-grid vp (top) and vn (bottom) pins.|
 |rnl-std-rf|RF parts: the center-tap inductor and the T-coil.|
-|rnl-std-logic|Gates, buffer, inverter, delay cell and D flip-flops.|
+|rnl-std-logic|Gates, buffers, inverters, delay cells, multiplexers, flip-flops, latches and tie cells.|
 |rnl-std-signal-flow|Ideal signal-flow virtual parts and their symbols: adder, subtractor, multiplier, continuous-time and discrete-time integrators, quantizer and unit delay.|
 |rnl-std-no-labels|Hides the default labels of the standard symbols, for a file that writes its own (16.3).|
 |rnl-std-no-instance-labels|Hides the default labels of instances only; the net names that grounds, supplies, bias marks, port tags and net labels draw stay (16.3).|
@@ -472,8 +472,10 @@ Pins are listed by the terminal or role they bind; `pin` (`p`) is the pin named 
 |---|---|---|
 |**rnl-std-basic**|||
 |`$RESISTOR`|`p` `n`|A resistor.|
+|`$RESISTOR_3TERM`|`p` `n` `sub`|A resistor with a separate substrate plate on the left.|
 |`$VARIABLE_RESISTOR`|`p` `n`|A variable resistor: a resistor with an arrow across it.|
 |`$CAPACITOR`|`p` `n`|A capacitor.|
+|`$CAPACITOR_3TERM`|`p` `n` `sub`|A capacitor with a separate substrate plate on the left.|
 |`$VARIABLE_CAPACITOR`|`p` `n`|A variable capacitor: a capacitor with an arrow across it.|
 |`$INDUCTOR`|`p` `n`|An inductor.|
 |`$VARIABLE_INDUCTOR`|`p` `n`|A variable inductor: an inductor with an arrow across it.|
@@ -534,7 +536,9 @@ Pins are listed by the terminal or role they bind; `pin` (`p`) is the pin named 
 |`$PDMOS`|`d` `g` `s`|A P-type DMOS transistor of three pins, its bulk not drawn.|
 |`$PDMOS_4TERM`|`d` `g` `s` `b`|A P-type DMOS transistor with its bulk pin aligned to drain and source.|
 |`$NPN`|`c` `b` `e`|An NPN bipolar transistor, its substrate not drawn.|
+|`$NPN_4TERM`|`c` `b` `e` `s`|An NPN bipolar transistor with a substrate contact on the right.|
 |`$PNP`|`c` `b` `e`|A PNP bipolar transistor, its substrate not drawn.|
+|`$PNP_4TERM`|`c` `b` `e` `s`|A PNP bipolar transistor with a substrate contact on the right.|
 |`$NJFET`|`d` `g` `s`|An N-channel JFET, its gate arrow pointing at the channel.|
 |`$PJFET`|`d` `g` `s`|A P-channel JFET, its gate arrow pointing away from the channel.|
 |`$UJT`|`e` `b1` `b2`|A unijunction transistor (UJT), b2 above and b1 below.|
@@ -591,6 +595,11 @@ Pins are listed by the terminal or role they bind; `pin` (`p`) is the pin named 
 |`$D_FLIP_FLOP`|`d` `ck` `q` `qb`|A D flip-flop with the output Q and its complement: d, ck, q, qb.|
 |`$D_FLIP_FLOP_Q_ONLY`|`d` `ck` `q`|A D flip-flop with the output Q only: d, ck, q.|
 |`$D_FLIP_FLOP_WITH_RESET`|`d` `ck` `rst` `q` `qb`|A D flip-flop with a reset: d, ck, rst, q, qb.|
+|`$MUX_2TO1`|`i0` `i1` `s` `y`|A 2-to-1 multiplexer. A low s selects i0 and a high s selects i1.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N`|`d` `ck` `rst_n` `q`|A rising-edge D flip-flop. Its only output Q clears asynchronously when rst_n is low.|
+|`$D_LATCH_Q_ONLY`|`d` `en` `q`|A D latch. Its only output Q follows d while en is high.|
+|`$TIE_HIGH`|`y`|A tie cell that drives y high.|
+|`$TIE_LOW`|`y`|A tie cell that drives y low.|
 |`$AND_2INPUT_SUPPLY`|`a` `b` `y` `vp` `vn`|An AND gate of 2 inputs with supply pins: a, b, y, vp, vn.|
 |`$AND_3INPUT_SUPPLY`|`a` `b` `c` `y` `vp` `vn`|An AND gate of 3 inputs with supply pins: a, b, c, y, vp, vn.|
 |`$AND_4INPUT_SUPPLY`|`a` `b` `c` `d` `y` `vp` `vn`|An AND gate of 4 inputs with supply pins: a, b, c, d, y, vp, vn.|
@@ -615,6 +624,11 @@ Pins are listed by the terminal or role they bind; `pin` (`p`) is the pin named 
 |`$D_FLIP_FLOP_SUPPLY`|`d` `ck` `q` `qb` `vp` `vn`|A D flip-flop with supply pins: d, ck, q, qb, vp, vn.|
 |`$D_FLIP_FLOP_Q_ONLY_SUPPLY`|`d` `ck` `q` `vp` `vn`|A D flip-flop with Q only and supply pins: d, ck, q, vp, vn.|
 |`$D_FLIP_FLOP_WITH_RESET_SUPPLY`|`d` `ck` `rst` `q` `qb` `vp` `vn`|A D flip-flop with reset and supply pins (vp and vn aligned at x = 0): d, ck, rst, q, qb, vp, vn.|
+|`$MUX_2TO1_SUPPLY`|`i0` `i1` `s` `y` `vp` `vn`|A 2-to-1 multiplexer with supply pins. A low s selects i0 and a high s selects i1.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY`|`d` `ck` `rst_n` `q` `vp` `vn`|A rising-edge D flip-flop with supply pins. Its only output Q clears asynchronously when rst_n is low.|
+|`$D_LATCH_Q_ONLY_SUPPLY`|`d` `en` `q` `vp` `vn`|A D latch with supply pins. Its only output Q follows d while en is high.|
+|`$TIE_HIGH_SUPPLY`|`y` `vp` `vn`|A tie cell with supply pins that drives y high.|
+|`$TIE_LOW_SUPPLY`|`y` `vp` `vn`|A tie cell with supply pins that drives y low.|
 |**rnl-std-signal-flow**|||
 |`$ADDER_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|The symbol of `$ADDER`: a summing circle with arrowheads on its input leads a (in1) and b (in2), and output y (out).|
 |`$SUBTRACTOR_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|The symbol of `$SUBTRACTOR`: a summing circle with + in the center and - outside by its negative input b (in2), inputs a (in1) and b (in2), and output y (out).|

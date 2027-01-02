@@ -31,6 +31,21 @@ So an op-amp with supply pins is `inp inn out vp vn`, and a fully differential o
 
 The order holds for the blocks of `rnl-std-functional`, `rnl-std-logic` and `rnl-std-signal-flow`, and for the transformer of `rnl-std-basic`. The symbols of devices take the terminal order of their SPICE element instead, such as `d g s b` for a MOSFET (6.12). Those of `rnl-std-rf` take the terminal names of Analog Canvas. A subcircuit whose ports come in another order, such as a macromodel written `in+ in- V+ V- out`, maps them with `terminals=` on its SET-SYMBOL (11.3).
 
+### Explicit symbols for process libraries
+
+These symbols describe drawings only. A package or a netlist selects them with SET-SYMBOL. The default SPICE and Spectre rules still draw two terminals for ordinary resistors and capacitors and three for bipolar transistors.
+
+| Package | Symbol | Terminals in order | Drawing convention |
+| --- | --- | --- | --- |
+| `rnl-std-basic` | `$RESISTOR_3TERM`, `$CAPACITOR_3TERM` | `p n sub` | Separate substrate plate on the left |
+| `rnl-std-semiconductors` | `$NPN_4TERM`, `$PNP_4TERM` | `c b e s` | Substrate contact on the right |
+| `rnl-std-logic` | `$MUX_2TO1` | `i0 i1 s y` | `s=0` selects `i0`, `s=1` selects `i1` |
+| `rnl-std-logic` | `$D_FLIP_FLOP_Q_ONLY_RESET_N` | `d ck rst_n q` | Rising clock edge, asynchronous active-low clear |
+| `rnl-std-logic` | `$D_LATCH_Q_ONLY` | `d en q` | Transparent while `en` is high |
+| `rnl-std-logic` | `$TIE_HIGH`, `$TIE_LOW` | `y` | Constant 1 or 0 |
+
+Each logic symbol in this table also has a `_SUPPLY` form that appends `vp vn`. For example, an instance with ports `Y S A B VDD VSS` can use `#X1 @SET-SYMBOL(terminals=["y","s","i0","i1","vp","vn"]) $MUX_2TO1_SUPPLY`. List the symbol terminals in the order of the instance ports.
+
 ### Renamed, merged, split and removed in 0.4
 
 `rnl upgrade` of core 0.5.7 rewrites files of 0.3 and 0.2 by this list. Where the table says *manual*, it reports the place and leaves the text as it was.

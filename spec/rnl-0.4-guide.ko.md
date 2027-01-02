@@ -337,7 +337,7 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |rnl-std-semantics|회로 구조와 그 기본 그리기에 대한 의미 정의.|
 |rnl-std-functional|동작 모델: 연산 증폭기, 비교기, 증폭기, 트랜스컨덕터, ADC, DAC, 초퍼 변조기와 정수 격자 vp(위)·vn(아래) 핀을 갖춘 *_SUPPLY 변형.|
 |rnl-std-rf|RF 부품: 센터탭 인덕터와 T-코일.|
-|rnl-std-logic|논리 게이트, 버퍼, 인버터, 지연 셀, D 플립플롭.|
+|rnl-std-logic|논리 게이트, 버퍼, 인버터, 지연 셀, 멀티플렉서, 플립플롭, 래치, 타이 셀.|
 |rnl-std-signal-flow|이상적 신호 흐름 가상 부품과 심볼: 가산기, 감산기, 곱셈기, 연속시간·이산시간 적분기, 양자화기, 단위 지연기.|
 |rnl-std-no-labels|라벨을 직접 쓰는 파일을 위해 표준 심볼의 기본 라벨을 숨긴다(16.3).|
 |rnl-std-no-instance-labels|인스턴스의 기본 라벨만 숨긴다. 접지, 전원, 바이어스 표시, 포트 태그, 넷 라벨이 그리는 넷 이름은 그대로 남는다(16.3).|
@@ -470,8 +470,10 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |---|---|---|
 |**rnl-std-basic**|||
 |`$RESISTOR`|`p` `n`|저항.|
+|`$RESISTOR_3TERM`|`p` `n` `sub`|왼쪽에 별도의 기판 전극이 있는 저항.|
 |`$VARIABLE_RESISTOR`|`p` `n`|가변 저항: 화살표가 가로지르는 저항.|
 |`$CAPACITOR`|`p` `n`|커패시터.|
+|`$CAPACITOR_3TERM`|`p` `n` `sub`|왼쪽에 별도의 기판 전극이 있는 커패시터.|
 |`$VARIABLE_CAPACITOR`|`p` `n`|가변 커패시터: 화살표가 가로지르는 커패시터.|
 |`$INDUCTOR`|`p` `n`|인덕터.|
 |`$VARIABLE_INDUCTOR`|`p` `n`|가변 인덕터: 화살표가 가로지르는 인덕터.|
@@ -532,7 +534,9 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$PDMOS`|`d` `g` `s`|바디를 그리지 않은 P형 3핀 DMOS 트랜지스터.|
 |`$PDMOS_4TERM`|`d` `g` `s` `b`|드레인·소스와 정렬된 바디 핀을 가진 P형 DMOS 트랜지스터.|
 |`$NPN`|`c` `b` `e`|기판을 그리지 않은 NPN 바이폴라 트랜지스터.|
+|`$NPN_4TERM`|`c` `b` `e` `s`|오른쪽에 기판 단자가 있는 NPN 바이폴라 트랜지스터.|
 |`$PNP`|`c` `b` `e`|기판을 그리지 않은 PNP 바이폴라 트랜지스터.|
+|`$PNP_4TERM`|`c` `b` `e` `s`|오른쪽에 기판 단자가 있는 PNP 바이폴라 트랜지스터.|
 |`$NJFET`|`d` `g` `s`|게이트 화살표가 채널을 향하는 N채널 JFET.|
 |`$PJFET`|`d` `g` `s`|게이트 화살표가 채널 바깥쪽을 향하는 P채널 JFET.|
 |`$UJT`|`e` `b1` `b2`|b2가 위, b1이 아래에 있는 단일접합 트랜지스터(UJT).|
@@ -589,6 +593,11 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$D_FLIP_FLOP`|`d` `ck` `q` `qb`|출력 Q와 반전 출력을 가진 D 플립플롭: d, ck, q, qb.|
 |`$D_FLIP_FLOP_Q_ONLY`|`d` `ck` `q`|출력 Q만 있는 D 플립플롭: d, ck, q.|
 |`$D_FLIP_FLOP_WITH_RESET`|`d` `ck` `rst` `q` `qb`|리셋이 있는 D 플립플롭: d, ck, rst, q, qb.|
+|`$MUX_2TO1`|`i0` `i1` `s` `y`|2:1 멀티플렉서. s가 0이면 i0을, 1이면 i1을 선택한다.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N`|`d` `ck` `rst_n` `q`|상승 에지 트리거 D 플립플롭. 출력은 Q뿐이며 rst_n이 0이면 Q가 비동기적으로 초기화된다.|
+|`$D_LATCH_Q_ONLY`|`d` `en` `q`|D 래치. 출력은 Q뿐이며 en이 1인 동안 Q가 d를 따른다.|
+|`$TIE_HIGH`|`y`|타이 셀. 출력 y를 논리 1로 유지한다.|
+|`$TIE_LOW`|`y`|타이 셀. 출력 y를 논리 0으로 유지한다.|
 |`$AND_2INPUT_SUPPLY`|`a` `b` `y` `vp` `vn`|전원 핀이 있는 2입력 AND 게이트: a, b, y, vp, vn.|
 |`$AND_3INPUT_SUPPLY`|`a` `b` `c` `y` `vp` `vn`|전원 핀이 있는 3입력 AND 게이트: a, b, c, y, vp, vn.|
 |`$AND_4INPUT_SUPPLY`|`a` `b` `c` `d` `y` `vp` `vn`|전원 핀이 있는 4입력 AND 게이트: a, b, c, d, y, vp, vn.|
@@ -613,6 +622,11 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$D_FLIP_FLOP_SUPPLY`|`d` `ck` `q` `qb` `vp` `vn`|전원 핀이 있는 D 플립플롭: d, ck, q, qb, vp, vn.|
 |`$D_FLIP_FLOP_Q_ONLY_SUPPLY`|`d` `ck` `q` `vp` `vn`|출력 Q만 있고 전원 핀이 있는 D 플립플롭: d, ck, q, vp, vn.|
 |`$D_FLIP_FLOP_WITH_RESET_SUPPLY`|`d` `ck` `rst` `q` `qb` `vp` `vn`|리셋과 전원 핀이 있는(vp와 vn이 x = 0에 정렬된) D 플립플롭: d, ck, rst, q, qb, vp, vn.|
+|`$MUX_2TO1_SUPPLY`|`i0` `i1` `s` `y` `vp` `vn`|전원 핀이 있는 2:1 멀티플렉서. s가 0이면 i0을, 1이면 i1을 선택한다.|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY`|`d` `ck` `rst_n` `q` `vp` `vn`|전원 핀이 있는 상승 에지 트리거 D 플립플롭. 출력은 Q뿐이며 rst_n이 0이면 Q가 비동기적으로 초기화된다.|
+|`$D_LATCH_Q_ONLY_SUPPLY`|`d` `en` `q` `vp` `vn`|전원 핀이 있는 D 래치. 출력은 Q뿐이며 en이 1인 동안 Q가 d를 따른다.|
+|`$TIE_HIGH_SUPPLY`|`y` `vp` `vn`|전원 핀이 있는 타이 셀. 출력 y를 논리 1로 유지한다.|
+|`$TIE_LOW_SUPPLY`|`y` `vp` `vn`|전원 핀이 있는 타이 셀. 출력 y를 논리 0으로 유지한다.|
 |**rnl-std-signal-flow**|||
 |`$ADDER_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|`$ADDER`의 심볼: 입력 리드선 a (in1)와 b (in2)에 화살표 머리가 있고 출력 y (out)를 갖는 합산 원.|
 |`$SUBTRACTOR_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|`$SUBTRACTOR`의 심볼: 가운데에 +가 있고 음의 입력 b (in2) 옆 바깥쪽에 -가 있으며, 입력 a (in1)·b (in2)와 출력 y (out)를 갖는 합산 원.|

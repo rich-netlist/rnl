@@ -337,7 +337,7 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |rnl-std-semantics|各類電路結構及其預設繪圖佈局的語義定義。|
 |rnl-std-functional|行為模型功能方塊符號：運算放大器、比較器、放大器、轉導放大器、ADC、DAC 與斬波調變器，另提供帶有整數格點電源接腳 vp（頂部）與 vn（底部）的 *_SUPPLY 變體。|
 |rnl-std-rf|射頻組件符號：中心抽頭電感與 T 型線圈（T-coil）。|
-|rnl-std-logic|邏輯閘、緩衝器、反相器、延遲單元與 D 型正反器符號。|
+|rnl-std-logic|邏輯閘、緩衝器、反相器、延遲單元、多工器、正反器、閂鎖器與固定位準單元符號。|
 |rnl-std-signal-flow|理想訊號流虛擬組件及其符號：加法器、減法器、乘法器、連續時間與離散時間積分器、量化器及單位延遲。|
 |rnl-std-no-labels|隱藏標準符號的所有預設標籤，供自行撰寫全部標籤的檔案使用（16.3）。|
 |rnl-std-no-instance-labels|僅隱藏實例的預設標籤，同時保留接地、電源、偏壓標記、連接埠標記與網路標籤所繪出的網路名稱（16.3）。|
@@ -470,8 +470,10 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |---|---|---|
 |**rnl-std-basic**|||
 |`$RESISTOR`|`p` `n`|電阻。|
+|`$RESISTOR_3TERM`|`p` `n` `sub`|左側帶獨立基板電極的電阻。|
 |`$VARIABLE_RESISTOR`|`p` `n`|可變電阻：帶斜向箭頭橫跨其上的電阻符號。|
 |`$CAPACITOR`|`p` `n`|電容。|
+|`$CAPACITOR_3TERM`|`p` `n` `sub`|左側帶獨立基板電極的電容。|
 |`$VARIABLE_CAPACITOR`|`p` `n`|可變電容：帶斜向箭頭橫跨其上的電容符號。|
 |`$INDUCTOR`|`p` `n`|電感。|
 |`$VARIABLE_INDUCTOR`|`p` `n`|可變電感：帶斜向箭頭橫跨其上的電感符號。|
@@ -532,7 +534,9 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$PDMOS`|`d` `g` `s`|三接腳 P 型 DMOS 電晶體，不繪出基體端。|
 |`$PDMOS_4TERM`|`d` `g` `s` `b`|四接腳 P 型 DMOS 電晶體，基體接腳與汲極、源極對齊於同一欄。|
 |`$NPN`|`c` `b` `e`|NPN 雙極性電晶體，不繪出基板端。|
+|`$NPN_4TERM`|`c` `b` `e` `s`|右側帶基板端的 NPN 雙極性電晶體。|
 |`$PNP`|`c` `b` `e`|PNP 雙極性電晶體，不繪出基板端。|
+|`$PNP_4TERM`|`c` `b` `e` `s`|右側帶基板端的 PNP 雙極性電晶體。|
 |`$NJFET`|`d` `g` `s`|N 通道 JFET，閘極箭頭指向通道。|
 |`$PJFET`|`d` `g` `s`|P 通道 JFET，閘極箭頭背離通道。|
 |`$UJT`|`e` `b1` `b2`|單接面電晶體（UJT），b2 在上、b1 在下。|
@@ -589,6 +593,11 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$D_FLIP_FLOP`|`d` `ck` `q` `qb`|帶互補輸出 Q 與 QB 的 D 型正反器：d、ck、q、qb。|
 |`$D_FLIP_FLOP_Q_ONLY`|`d` `ck` `q`|僅帶輸出 Q 的 D 型正反器：d、ck、q。|
 |`$D_FLIP_FLOP_WITH_RESET`|`d` `ck` `rst` `q` `qb`|帶重置端的 D 型正反器：d、ck、rst、q、qb。|
+|`$MUX_2TO1`|`i0` `i1` `s` `y`|二選一多工器。s 為 0 時選擇 i0，為 1 時選擇 i1。|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N`|`d` `ck` `rst_n` `q`|單輸出（僅 Q）D 型正反器，由上升緣觸發，rst_n 為低電位時非同步清零。|
+|`$D_LATCH_Q_ONLY`|`d` `en` `q`|單輸出（僅 Q）D 型閂鎖器，en 為高電位時 Q 跟隨 d。|
+|`$TIE_HIGH`|`y`|固定高電位單元，輸出 y 恆為 1。|
+|`$TIE_LOW`|`y`|固定低電位單元，輸出 y 恆為 0。|
 |`$AND_2INPUT_SUPPLY`|`a` `b` `y` `vp` `vn`|帶電源接腳的二輸入及閘：a、b、y、vp、vn。|
 |`$AND_3INPUT_SUPPLY`|`a` `b` `c` `y` `vp` `vn`|帶電源接腳的三輸入及閘：a、b、c、y、vp、vn。|
 |`$AND_4INPUT_SUPPLY`|`a` `b` `c` `d` `y` `vp` `vn`|帶電源接腳的四輸入及閘：a、b、c、d、y、vp、vn。|
@@ -613,6 +622,11 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$D_FLIP_FLOP_SUPPLY`|`d` `ck` `q` `qb` `vp` `vn`|帶電源接腳的 D 型正反器：d、ck、q、qb、vp、vn。|
 |`$D_FLIP_FLOP_Q_ONLY_SUPPLY`|`d` `ck` `q` `vp` `vn`|帶電源接腳且僅有 Q 輸出的 D 型正反器：d、ck、q、vp、vn。|
 |`$D_FLIP_FLOP_WITH_RESET_SUPPLY`|`d` `ck` `rst` `q` `qb` `vp` `vn`|帶重置端與電源接腳（vp 與 vn 於 x = 0 處上下對齊）的 D 型正反器：d、ck、rst、q、qb、vp、vn。|
+|`$MUX_2TO1_SUPPLY`|`i0` `i1` `s` `y` `vp` `vn`|帶電源接腳的二選一多工器。s 為 0 時選擇 i0，為 1 時選擇 i1。|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY`|`d` `ck` `rst_n` `q` `vp` `vn`|帶電源接腳的單輸出（僅 Q）D 型正反器，由上升緣觸發，rst_n 為低電位時非同步清零。|
+|`$D_LATCH_Q_ONLY_SUPPLY`|`d` `en` `q` `vp` `vn`|帶電源接腳的單輸出（僅 Q）D 型閂鎖器，en 為高電位時 Q 跟隨 d。|
+|`$TIE_HIGH_SUPPLY`|`y` `vp` `vn`|帶電源接腳的固定高電位單元，輸出 y 恆為 1。|
+|`$TIE_LOW_SUPPLY`|`y` `vp` `vn`|帶電源接腳的固定低電位單元，輸出 y 恆為 0。|
 |**rnl-std-signal-flow**|||
 |`$ADDER_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|`$ADDER` 的符號：輸入引線 a（in1）與 b（in2）末端帶箭頭的加總圓圈，輸出為 y（out）。|
 |`$SUBTRACTOR_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|`$SUBTRACTOR` 的符號：圓心標有 +、負輸入端 b（in2）外側標有 - 的加總圓圈，輸入為 a（in1）與 b（in2），輸出為 y（out）。|

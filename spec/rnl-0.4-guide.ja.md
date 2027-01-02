@@ -337,7 +337,7 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |rnl-std-semantics|回路構造およびその既定の描画に関する意味定義。|
 |rnl-std-functional|ビヘイビアモデル：オペアンプ、コンパレータ、増幅器、トランスコンダクタ、ADC、DAC、チョッパ変調器。*_SUPPLY変種は整数グリッド上のvp（上）ピンとvn（下）ピンを持つ。|
 |rnl-std-rf|RF部品：センタータップ付きインダクタとTコイル。|
-|rnl-std-logic|論理ゲート、バッファ、インバータ、遅延セル、Dフリップフロップ。|
+|rnl-std-logic|論理ゲート、バッファ、インバータ、遅延セル、マルチプレクサ、フリップフロップ、ラッチ、タイセル。|
 |rnl-std-signal-flow|理想信号フローの仮想部品とそのシンボル：加算器、減算器、乗算器、連続時間積分器、離散時間積分器、量子化器、単位遅延。|
 |rnl-std-no-labels|独自のラベルを記述するファイル向けに、標準シンボルの既定ラベルを非表示にする（16.3）。|
 |rnl-std-no-instance-labels|インスタンスの既定ラベルのみを非表示にする。グラウンド、電源、バイアスマーク、ポートタグ、ネットラベルが描くネット名は残る（16.3）。|
@@ -470,8 +470,10 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |---|---|---|
 |**rnl-std-basic**|||
 |`$RESISTOR`|`p` `n`|抵抗。|
+|`$RESISTOR_3TERM`|`p` `n` `sub`|左側に独立したサブストレート電極を持つ抵抗。|
 |`$VARIABLE_RESISTOR`|`p` `n`|可変抵抗：矢印が横切る抵抗。|
 |`$CAPACITOR`|`p` `n`|キャパシタ。|
+|`$CAPACITOR_3TERM`|`p` `n` `sub`|左側に独立したサブストレート電極を持つキャパシタ。|
 |`$VARIABLE_CAPACITOR`|`p` `n`|可変キャパシタ：矢印が横切るキャパシタ。|
 |`$INDUCTOR`|`p` `n`|インダクタ。|
 |`$VARIABLE_INDUCTOR`|`p` `n`|可変インダクタ：矢印が横切るインダクタ。|
@@ -532,7 +534,9 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$PDMOS`|`d` `g` `s`|バルクを描かない3ピンのP型DMOSトランジスタ。|
 |`$PDMOS_4TERM`|`d` `g` `s` `b`|バルクピンをドレイン・ソースと揃えたP型DMOSトランジスタ。|
 |`$NPN`|`c` `b` `e`|サブストレートを描かないNPNバイポーラトランジスタ。|
+|`$NPN_4TERM`|`c` `b` `e` `s`|右側にサブストレート端子を持つNPNバイポーラトランジスタ。|
 |`$PNP`|`c` `b` `e`|サブストレートを描かないPNPバイポーラトランジスタ。|
+|`$PNP_4TERM`|`c` `b` `e` `s`|右側にサブストレート端子を持つPNPバイポーラトランジスタ。|
 |`$NJFET`|`d` `g` `s`|チャネル向きにゲート矢印を持つNチャネルJFET。|
 |`$PJFET`|`d` `g` `s`|チャネルから離れる向きにゲート矢印を持つPチャネルJFET。|
 |`$UJT`|`e` `b1` `b2`|単接合トランジスタ（UJT）。上側がb2、下側がb1。|
@@ -589,6 +593,11 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$D_FLIP_FLOP`|`d` `ck` `q` `qb`|出力Qとその反転出力を持つDフリップフロップ：d、ck、q、qb。|
 |`$D_FLIP_FLOP_Q_ONLY`|`d` `ck` `q`|出力Qのみを持つDフリップフロップ：d、ck、q。|
 |`$D_FLIP_FLOP_WITH_RESET`|`d` `ck` `rst` `q` `qb`|リセット付きDフリップフロップ：d、ck、rst、q、qb。|
+|`$MUX_2TO1`|`i0` `i1` `s` `y`|2入力マルチプレクサ。s が 0 なら i0、1 なら i1 を選択する。|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N`|`d` `ck` `rst_n` `q`|立ち上がりエッジトリガのDフリップフロップ。出力は Q のみで、rst_n が Low になると非同期でクリアされる。|
+|`$D_LATCH_Q_ONLY`|`d` `en` `q`|Dラッチ。出力は Q のみで、en が High の間は Q が d に追従する。|
+|`$TIE_HIGH`|`y`|タイセル。出力 y を High に固定する。|
+|`$TIE_LOW`|`y`|タイセル。出力 y を Low に固定する。|
 |`$AND_2INPUT_SUPPLY`|`a` `b` `y` `vp` `vn`|電源ピン付き2入力ANDゲート：a、b、y、vp、vn。|
 |`$AND_3INPUT_SUPPLY`|`a` `b` `c` `y` `vp` `vn`|電源ピン付き3入力ANDゲート：a、b、c、y、vp、vn。|
 |`$AND_4INPUT_SUPPLY`|`a` `b` `c` `d` `y` `vp` `vn`|電源ピン付き4入力ANDゲート：a、b、c、d、y、vp、vn。|
@@ -613,6 +622,11 @@ M5 tail vbias vss  vss nch W=4u L=1u
 |`$D_FLIP_FLOP_SUPPLY`|`d` `ck` `q` `qb` `vp` `vn`|電源ピン付きDフリップフロップ：d、ck、q、qb、vp、vn。|
 |`$D_FLIP_FLOP_Q_ONLY_SUPPLY`|`d` `ck` `q` `vp` `vn`|出力Qのみで電源ピン付きのDフリップフロップ：d、ck、q、vp、vn。|
 |`$D_FLIP_FLOP_WITH_RESET_SUPPLY`|`d` `ck` `rst` `q` `qb` `vp` `vn`|リセットと電源ピン付きのDフリップフロップ（vpとvnはx = 0で整列）：d、ck、rst、q、qb、vp、vn。|
+|`$MUX_2TO1_SUPPLY`|`i0` `i1` `s` `y` `vp` `vn`|電源ピン付きの2入力マルチプレクサ。s が 0 なら i0、1 なら i1 を選択する。|
+|`$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY`|`d` `ck` `rst_n` `q` `vp` `vn`|電源ピン付きの立ち上がりエッジトリガのDフリップフロップ。出力は Q のみで、rst_n が Low になると非同期でクリアされる。|
+|`$D_LATCH_Q_ONLY_SUPPLY`|`d` `en` `q` `vp` `vn`|電源ピン付きのDラッチ。出力は Q のみで、en が High の間は Q が d に追従する。|
+|`$TIE_HIGH_SUPPLY`|`y` `vp` `vn`|電源ピン付きのタイセル。出力 y を High に固定する。|
+|`$TIE_LOW_SUPPLY`|`y` `vp` `vn`|電源ピン付きのタイセル。出力 y を Low に固定する。|
 |**rnl-std-signal-flow**|||
 |`$ADDER_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|`$ADDER` のシンボル：入力引き出し線a（in1）とb（in2）に矢じりを持ち、出力y（out）を持つ加算円。|
 |`$SUBTRACTOR_SYMBOL`|`a` (`in1`) `b` (`in2`) `y` (`out`)|`$SUBTRACTOR` のシンボル：中央に +、負側入力b（in2）の外側に - を記し、入力a（in1）とb（in2）、出力y（out）を持つ減算円。|

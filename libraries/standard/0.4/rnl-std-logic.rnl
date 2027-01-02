@@ -1,5 +1,5 @@
 /* rnl-std-logic 0.4, a package of the standard series 0.4 (16.3).
-   Gates, buffer, inverter, delay cell and D flip-flops.
+   Gates, buffers, inverters, delay cells, multiplexers, flip-flops, latches and tie cells.
    In rnl-std-all; a file that wants it alone names it with USE-PACKAGE (16.2).
    Coordinates are y-up; one unit is one grid step. The pins bind terminals by name (9.2.4, 11.3),
    listed above each symbol in the standard order (inputs, outputs, vp, vn; see the README). A subcircuit
@@ -902,5 +902,163 @@
     (1.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
     (1.1, -1) @TEXT("\overline{Q}", halign="end", valign="middle", size=1.03, bold=true, italic=true);
     ? @TEXT("${name}", key="name", halign="middle") => @PLACE(-1.8, 2.85);
+  };
+
+  /* A multiplexer: s=0 selects i0, s=1 selects i1. Terminals: i0 i1 s y. */
+  $MUX_2TO1 = @DEFINE-SYMBOL(box=[-4, -4, 3, 3]) {
+    %i0 = (-4, 1) @PIN(terminal="i0", direction="left");
+    %i1 = (-4, -1) @PIN(terminal="i1", direction="left");
+    %s = (-2, -4) @PIN(terminal="s", direction="down");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    @LINE {(-4, 1) (-3, 1)};
+    @LINE {(-4, -1) (-3, -1)};
+    @LINE {(-2, -4) (-2, -2.8)};
+    @LINE {(3, 0) (2, 0)};
+    @LINE(linewidth=0.24) {(-3, 3) (2, 2) (2, -2) (-3, -3) (-3, 3)};
+    (-2.5, 1) @TEXT("0", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2.5, -1) @TEXT("1", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2, -2.04) @TEXT("S", halign="middle", valign="middle", size=0.9, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 3.35);
+  };
+
+  /* A rising-edge D flip-flop with asynchronous active-low clear. Terminals: d ck rst_n q. */
+  $D_FLIP_FLOP_Q_ONLY_RESET_N = @DEFINE-SYMBOL(box=[-5, -5, 3, 2.5]) {
+    %d = (-5, 1) @PIN(terminal="d", direction="left");
+    %ck = (-5, -1) @PIN(terminal="ck", direction="left");
+    %rst_n = (-2, -5) @PIN(terminal="rst_n", direction="down");
+    %q = (3, 1) @PIN(terminal="q", direction="right");
+    @LINE {(-5, 1) (-3.5, 1)};
+    @LINE {(-5, -1) (-3.5, -1)};
+    @LINE {(-2, -5) (-2, -3.8)};
+    @LINE {(3, 1) (1.5, 1)};
+    @LINE(linewidth=0.24) {(-3.5, 2.5) (1.5, 2.5) (1.5, -3) (-3.5, -3) (-3.5, 2.5)};
+    @LINE(linewidth=0.24) {(-3.5, -0.45) (-2.6, -1) (-3.5, -1.55)};
+    (-2, -3.4) @CIRCLE(radius=0.4, linewidth=0.24);
+    (-3.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (1.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    (-2, -2.2) @TEXT("R", halign="middle", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 2.85);
+  };
+
+  /* A D latch, transparent while en is high. Terminals: d en q. */
+  $D_LATCH_Q_ONLY = @DEFINE-SYMBOL(box=[-5, -2.5, 3, 2.5]) {
+    %d = (-5, 1) @PIN(terminal="d", direction="left");
+    %en = (-5, -1) @PIN(terminal="en", direction="left");
+    %q = (3, 1) @PIN(terminal="q", direction="right");
+    @LINE {(-5, 1) (-3.5, 1)};
+    @LINE {(-5, -1) (-3.5, -1)};
+    @LINE {(3, 1) (1.5, 1)};
+    @LINE(linewidth=0.24) {(-3.5, 2.5) (1.5, 2.5) (1.5, -2.5) (-3.5, -2.5) (-3.5, 2.5)};
+    (-3.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (1.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    (-3.1, -1) @TEXT("EN", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 2.85);
+  };
+
+  /* A constant logic 1. Terminals: y. */
+  $TIE_HIGH = @DEFINE-SYMBOL(box=[-1, -1, 2, 1]) {
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @LINE {(2, 0) (1, 0)};
+    @LINE(linewidth=0.24) {(-1, 1) (1, 1) (1, -1) (-1, -1) (-1, 1)};
+    (0, 0) @TEXT("1", halign="middle", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 1.35);
+  };
+
+  /* A constant logic 0. Terminals: y. */
+  $TIE_LOW = @DEFINE-SYMBOL(box=[-1, -1, 2, 1]) {
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    @LINE {(2, 0) (1, 0)};
+    @LINE(linewidth=0.24) {(-1, 1) (1, 1) (1, -1) (-1, -1) (-1, 1)};
+    (0, 0) @TEXT("0", halign="middle", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 1.35);
+  };
+
+  /* A multiplexer: s=0 selects i0, s=1 selects i1. Terminals: i0 i1 s y vp vn. */
+  $MUX_2TO1_SUPPLY = @DEFINE-SYMBOL(box=[-4, -4, 3, 4]) {
+    %i0 = (-4, 1) @PIN(terminal="i0", direction="left");
+    %i1 = (-4, -1) @PIN(terminal="i1", direction="left");
+    %s = (-2, -4) @PIN(terminal="s", direction="down");
+    %y = (3, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 4) @PIN(terminal="vp", direction="up");
+    %vn = (0, -4) @PIN(terminal="vn", direction="down");
+    @LINE {(-4, 1) (-3, 1)};
+    @LINE {(-4, -1) (-3, -1)};
+    @LINE {(-2, -4) (-2, -2.8)};
+    @LINE {(3, 0) (2, 0)};
+    @LINE {(0, 4) (0, 2.4)};
+    @LINE {(0, -4) (0, -2.4)};
+    @LINE(linewidth=0.24) {(-3, 3) (2, 2) (2, -2) (-3, -3) (-3, 3)};
+    (-2.5, 1) @TEXT("0", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2.5, -1) @TEXT("1", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (-2, -2.04) @TEXT("S", halign="middle", valign="middle", size=0.9, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 3.35);
+  };
+
+  /* A rising-edge D flip-flop with asynchronous active-low clear. Terminals: d ck rst_n q vp vn. */
+  $D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY = @DEFINE-SYMBOL(box=[-5, -5, 3, 4]) {
+    %d = (-5, 1) @PIN(terminal="d", direction="left");
+    %ck = (-5, -1) @PIN(terminal="ck", direction="left");
+    %rst_n = (-2, -5) @PIN(terminal="rst_n", direction="down");
+    %q = (3, 1) @PIN(terminal="q", direction="right");
+    %vp = (0, 4) @PIN(terminal="vp", direction="up");
+    %vn = (0, -5) @PIN(terminal="vn", direction="down");
+    @LINE {(-5, 1) (-3.5, 1)};
+    @LINE {(-5, -1) (-3.5, -1)};
+    @LINE {(-2, -5) (-2, -3.8)};
+    @LINE {(3, 1) (1.5, 1)};
+    @LINE {(0, 4) (0, 2.5)};
+    @LINE {(0, -5) (0, -3)};
+    @LINE(linewidth=0.24) {(-3.5, 2.5) (1.5, 2.5) (1.5, -3) (-3.5, -3) (-3.5, 2.5)};
+    @LINE(linewidth=0.24) {(-3.5, -0.45) (-2.6, -1) (-3.5, -1.55)};
+    (-2, -3.4) @CIRCLE(radius=0.4, linewidth=0.24);
+    (-3.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (1.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    (-2, -2.2) @TEXT("R", halign="middle", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 2.85);
+  };
+
+  /* A D latch, transparent while en is high. Terminals: d en q vp vn. */
+  $D_LATCH_Q_ONLY_SUPPLY = @DEFINE-SYMBOL(box=[-5, -4, 3, 4]) {
+    %d = (-5, 1) @PIN(terminal="d", direction="left");
+    %en = (-5, -1) @PIN(terminal="en", direction="left");
+    %q = (3, 1) @PIN(terminal="q", direction="right");
+    %vp = (0, 4) @PIN(terminal="vp", direction="up");
+    %vn = (0, -4) @PIN(terminal="vn", direction="down");
+    @LINE {(-5, 1) (-3.5, 1)};
+    @LINE {(-5, -1) (-3.5, -1)};
+    @LINE {(3, 1) (1.5, 1)};
+    @LINE {(0, 4) (0, 2.5)};
+    @LINE {(0, -4) (0, -2.5)};
+    @LINE(linewidth=0.24) {(-3.5, 2.5) (1.5, 2.5) (1.5, -2.5) (-3.5, -2.5) (-3.5, 2.5)};
+    (-3.1, 1) @TEXT("D", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    (1.1, 1) @TEXT("Q", halign="end", valign="middle", size=1.03, bold=true, italic=true);
+    (-3.1, -1) @TEXT("EN", halign="start", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 2.85);
+  };
+
+  /* A constant logic 1. Terminals: y vp vn. */
+  $TIE_HIGH_SUPPLY = @DEFINE-SYMBOL(box=[-1, -2, 2, 2]) {
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 2) @PIN(terminal="vp", direction="up");
+    %vn = (0, -2) @PIN(terminal="vn", direction="down");
+    @LINE {(2, 0) (1, 0)};
+    @LINE {(0, 2) (0, 1)};
+    @LINE {(0, -2) (0, -1)};
+    @LINE(linewidth=0.24) {(-1, 1) (1, 1) (1, -1) (-1, -1) (-1, 1)};
+    (0, 0) @TEXT("1", halign="middle", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 1.35);
+  };
+
+  /* A constant logic 0. Terminals: y vp vn. */
+  $TIE_LOW_SUPPLY = @DEFINE-SYMBOL(box=[-1, -2, 2, 2]) {
+    %y = (2, 0) @PIN(terminal="y", direction="right");
+    %vp = (0, 2) @PIN(terminal="vp", direction="up");
+    %vn = (0, -2) @PIN(terminal="vn", direction="down");
+    @LINE {(2, 0) (1, 0)};
+    @LINE {(0, 2) (0, 1)};
+    @LINE {(0, -2) (0, -1)};
+    @LINE(linewidth=0.24) {(-1, 1) (1, 1) (1, -1) (-1, -1) (-1, 1)};
+    (0, 0) @TEXT("0", halign="middle", valign="middle", size=1.03, bold=true, italic=true);
+    ? @TEXT("${name}", key="name", halign="end") => @PLACE(-0.4, 1.35);
   };
 }
