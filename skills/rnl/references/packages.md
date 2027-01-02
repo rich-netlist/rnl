@@ -29,7 +29,7 @@ The header record of a file that uses the whole series, the optional `rnl-std-no
 | `rnl-std-basic` 0.4 | – | The symbols of passive parts, sources, switches, transmission lines, virtual parts and marks; the definitions of virtual parts, marks, figures and stubs, each with the rule that draws its usages; and the sets of ground, supply and bias … |
 | `rnl-std-fill` 0.4 | `rnl-std-basic` | The sets and rules of the automatic fill: attaches ground, supply, bias and net-label stubs to unwired pins, including the pins of virtual parts, and a port tag to every port net in $PORT_FILL_SET (10.5, 12.4, 16.3). |
 | `rnl-std-functional` 0.4 | – | Behavioral models: op-amps, comparators, amplifiers, transconductors, ADC, DAC and chopper modulator, with *_SUPPLY variants carrying integer-grid vp (top) and vn (bottom) pins. |
-| `rnl-std-logic` 0.4 | – | Gates, buffer, inverter, delay cell and D flip-flops. |
+| `rnl-std-logic` 0.4 | – | Gates, buffers, inverters, delay cells, multiplexers, flip-flops, latches and tie cells. |
 | `rnl-std-no-instance-labels` 0.4 | – | Hides the default labels of the instances, for a file that writes its own device labels but keeps the net names that grounds, supplies, bias marks, port tags and net labels draw (16.3). |
 | `rnl-std-no-labels` 0.4 | – | Hides the default labels of the standard symbols, for a file that writes its own (16.3). |
 | `rnl-std-rf` 0.4 | – | RF parts: the center-tap inductor and the T-coil. |
@@ -417,6 +417,7 @@ A symbol is chosen by the rules of the next section, or by `@SET-SYMBOL $NAME` o
 | `$BEHAVIORAL_SOURCE` | n:down p:up | name, value | – |
 | `$BIAS_SYMBOL` | p:down | netname | `$BIAS` |
 | `$CAPACITOR` | n:down p:up | name, value | – |
+| `$CAPACITOR_3TERM` | n:down p:up sub:left | name, value | – |
 | `$CLOSED_SWITCH` | n:right p:left | name | – |
 | `$CONTROLLED_CURRENT_SOURCE` | n:down p:up | name, value | – |
 | `$CONTROLLED_VOLTAGE_SOURCE` | n:down p:up | name, value | – |
@@ -437,6 +438,7 @@ A symbol is chosen by the rules of the next section, or by `@SET-SYMBOL $NAME` o
 | `$PULSE_VOLTAGE_SOURCE` | n:down p:up | name, value | – |
 | `$RC_LINE` | a:left b:right ref:down | name | – |
 | `$RESISTOR` | n:down p:up | name, value | – |
+| `$RESISTOR_3TERM` | n:down p:up sub:left | name, value | – |
 | `$RF_PORT` | n:down p:up | name, value | – |
 | `$SINE_VOLTAGE_SOURCE` | n:down p:up | name, value | – |
 | `$SPDT_SWITCH_SYMBOL` | – | – | `$SPDT_SWITCH` |
@@ -498,12 +500,18 @@ A symbol is chosen by the rules of the next section, or by `@SET-SYMBOL $NAME` o
 | `$DELAY_CELL_SUPPLY` | a:left vn:down vp:up y:right | formula, name | – |
 | `$D_FLIP_FLOP` | ck:left d:left q:right qb:right | name | – |
 | `$D_FLIP_FLOP_Q_ONLY` | ck:left d:left q:right | name | – |
+| `$D_FLIP_FLOP_Q_ONLY_RESET_N` | ck:left d:left q:right rst_n:down | name | – |
+| `$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY` | ck:left d:left q:right rst_n:down vn:down vp:up | name | – |
 | `$D_FLIP_FLOP_Q_ONLY_SUPPLY` | ck:left d:left q:right vn:down vp:up | name | – |
 | `$D_FLIP_FLOP_SUPPLY` | ck:left d:left q:right qb:right vn:down vp:up | name | – |
 | `$D_FLIP_FLOP_WITH_RESET` | ck:left d:left q:right qb:right rst:down | name | – |
 | `$D_FLIP_FLOP_WITH_RESET_SUPPLY` | ck:left d:left q:right qb:right rst:down vn:down vp:up | name | – |
+| `$D_LATCH_Q_ONLY` | d:left en:left q:right | name | – |
+| `$D_LATCH_Q_ONLY_SUPPLY` | d:left en:left q:right vn:down vp:up | name | – |
 | `$INVERTER` | a:left y:right | name | – |
 | `$INVERTER_SUPPLY` | a:left vn:down vp:up y:right | name | – |
+| `$MUX_2TO1` | i0:left i1:left s:down y:right | name | – |
+| `$MUX_2TO1_SUPPLY` | i0:left i1:left s:down vn:down vp:up y:right | name | – |
 | `$NAND_2INPUT` | a:left b:left y:right | name | – |
 | `$NAND_2INPUT_SUPPLY` | a:left b:left vn:down vp:up y:right | name | – |
 | `$NAND_3INPUT` | a:left b:left c:left y:right | name | – |
@@ -522,6 +530,10 @@ A symbol is chosen by the rules of the next section, or by `@SET-SYMBOL $NAME` o
 | `$OR_3INPUT_SUPPLY` | a:left b:left c:left vn:down vp:up y:right | name | – |
 | `$OR_4INPUT` | a:left b:left c:left d:left y:right | name | – |
 | `$OR_4INPUT_SUPPLY` | a:left b:left c:left d:left vn:down vp:up y:right | name | – |
+| `$TIE_HIGH` | y:right | name | – |
+| `$TIE_HIGH_SUPPLY` | vn:down vp:up y:right | name | – |
+| `$TIE_LOW` | y:right | name | – |
+| `$TIE_LOW_SUPPLY` | vn:down vp:up y:right | name | – |
 | `$XNOR_2INPUT` | a:left b:left y:right | name | – |
 | `$XNOR_2INPUT_SUPPLY` | a:left b:left vn:down vp:up y:right | name | – |
 | `$XNOR_3INPUT` | a:left b:left c:left y:right | name | – |
@@ -559,6 +571,7 @@ A symbol is chosen by the rules of the next section, or by `@SET-SYMBOL $NAME` o
 | `$NMOS_4TERM` | b:right d:up g:left s:down | name, model | – |
 | `$NMOS_LOGIC` | d:up g:left s:down | name, model | – |
 | `$NPN` | b:left c:up e:down | name, model | – |
+| `$NPN_4TERM` | b:left c:up e:down s:right | name, model | – |
 | `$PDMOS` | d:down g:left s:up | name, model | – |
 | `$PDMOS_4TERM` | b:right d:down g:left s:up | name, model | – |
 | `$PJFET` | d:down g:left s:up | name, model | – |
@@ -566,6 +579,7 @@ A symbol is chosen by the rules of the next section, or by `@SET-SYMBOL $NAME` o
 | `$PMOS_4TERM` | b:right d:down g:left s:up | name, model | – |
 | `$PMOS_LOGIC` | d:down g:left s:up | name, model | – |
 | `$PNP` | b:left c:down e:up | name, model | – |
+| `$PNP_4TERM` | b:left c:down e:up s:right | name, model | – |
 | `$PUT` | a:up g:right k:down | name, model | – |
 | `$SCHOTTKY_DIODE` | a:up k:down | name, model | – |
 | `$SHOCKLEY_DIODE` | a:up k:down | name, model | – |
@@ -685,4 +699,4 @@ The sets of the packages; the fill of `rnl-std-fill` is decided by them. A file 
 
 ## Chinese aliases
 
-`alias-zh` 0.4 gives Chinese spellings of the keywords, of the names above and of the parameters and roles of their definitions: 675 aliases, listed in `libraries/standard/0.4/alias-zh.rnl` of the repository. A file loads it with `@USE-ALIASES(name="alias-zh", version="0.4")` in the header record. Each alias reads as the standard word it stands for (16.5), so a file may mix both spellings, and the standard spellings keep working.
+`alias-zh` 0.4 gives Chinese spellings of the keywords, of the names above and of the parameters and roles of their definitions: 689 aliases, listed in `libraries/standard/0.4/alias-zh.rnl` of the repository. A file loads it with `@USE-ALIASES(name="alias-zh", version="0.4")` in the header record. Each alias reads as the standard word it stands for (16.5), so a file may mix both spellings, and the standard spellings keep working.

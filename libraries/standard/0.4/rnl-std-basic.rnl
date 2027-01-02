@@ -691,4 +691,35 @@
 
   /* The port nets that rnl-std-fill gives a port tag: every port net of every level, supply and ground nets too, less those with an $IO_PORT written and those of a level with a $PORT_LIST. A file takes a net out with REMOVE-FROM, such as # @SELECT-NET(name="vdd") => @REMOVE-FROM $PORT_FILL_SET. */
   $PORT_FILL_SET = # @SELECT-NET(port=true, recursive=true);
+
+  /* ---------------------------------------------------------------- passive parts with substrate contacts */
+
+  /* A resistor with a separate substrate plate. Terminals: p n sub. */
+  $RESISTOR_3TERM = @DEFINE-SYMBOL(box=[-2, -2, 0.7, 2]) {
+    %p = (0, 2) @PIN(terminal="p", direction="up");
+    %n = (0, -2) @PIN(terminal="n", direction="down");
+    %sub = (-2, 0) @PIN(terminal="sub", direction="left");
+    @LINE {(-2, 0) (-1.35, 0)};
+    @LINE(linewidth=0.24) {(-1.35, 0.9) (-1.35, -0.9)};
+    @LINE {(0, 2) (0, 0.8721)};
+    @LINE {(0, -2) (0, -0.8721)};
+    @LINE(linewidth=0.24, join="round", cap="round") {(0, 0.8721) (0.5372, 0.6395) (-0.4605, 0.407) (0.5372, 0.1163) (-0.4988, -0.1744) (0.5372, -0.4651) (-0.4605, -0.7558) (0, -0.8721)};
+    ? @TEXT("${name}", key="name") => @PLACE(0.95, 0.25);
+    ? @TEXT("${value}", key="value") => @PLACE(0.95, -1.2);
+  };
+
+  /* A capacitor with a separate substrate plate. Terminals: p n sub. */
+  $CAPACITOR_3TERM = @DEFINE-SYMBOL(box=[-2, -2, 1, 2]) {
+    %p = (0, 2) @PIN(terminal="p", direction="up");
+    %n = (0, -2) @PIN(terminal="n", direction="down");
+    %sub = (-2, 0) @PIN(terminal="sub", direction="left");
+    @LINE {(-2, 0) (-1.35, 0)};
+    @LINE(linewidth=0.24) {(-1.35, 0.9) (-1.35, -0.9)};
+    @LINE(linewidth=0.24) {(0.8051, 0.3234) (-0.8051, 0.3234)};
+    @LINE(linewidth=0.24) {(0.8051, -0.3234) (-0.8051, -0.3234)};
+    @LINE {(0, 0.3234) (0, 2)};
+    @LINE {(0, -0.3234) (0, -2)};
+    ? @TEXT("${name}", key="name") => @PLACE(1.2, 0.25);
+    ? @TEXT("${value}", key="value") => @PLACE(1.2, -1.2);
+  };
 }

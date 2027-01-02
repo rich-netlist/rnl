@@ -374,6 +374,11 @@ fn supply_variants_cover_functional_and_logic_on_integer_grid() {
         "$D_FLIP_FLOP_SUPPLY",
         "$D_FLIP_FLOP_Q_ONLY_SUPPLY",
         "$D_FLIP_FLOP_WITH_RESET_SUPPLY",
+        "$MUX_2TO1_SUPPLY",
+        "$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY",
+        "$D_LATCH_Q_ONLY_SUPPLY",
+        "$TIE_HIGH_SUPPLY",
+        "$TIE_LOW_SUPPLY",
     ];
 
     for (pkg, names) in [("rnl-std-functional", &expected_func[..]), ("rnl-std-logic", &expected_logic[..])] {
@@ -389,7 +394,12 @@ fn supply_variants_cover_functional_and_logic_on_integer_grid() {
                 assert!(p.at[0] >= x1 && p.at[0] <= x2 && p.at[1] >= y1 && p.at[1] <= y2, "{name} pin outside box");
             }
             let n = s.pins.len();
-            assert!(n >= 4, "{name} should have at least 4 pins");
+            if matches!(name, "$TIE_HIGH_SUPPLY" | "$TIE_LOW_SUPPLY") {
+                assert_eq!(n, 3);
+            } else {
+                assert!(n >= 4, "{name} should have at least 4 pins");
+            }
+            assert_eq!((s.pins[n - 2].at[0], s.pins[n - 1].at[0]), (0.0, 0.0), "{name} supply column");
             assert_eq!(
                 (serde_json::to_value(&s.pins[n - 2].terminal).unwrap(), s.pins[n - 2].direction),
                 (serde_json::json!("vp"), Some("up")),
@@ -414,6 +424,111 @@ fn supply_variants_cover_functional_and_logic_on_integer_grid() {
     assert_eq!(pin_at("rst"), ([-2.0, -5.0], Some("down")));
     assert_eq!(pin_at("vp"), ([0.0, 4.0], Some("up")));
     assert_eq!(pin_at("vn"), ([0.0, -5.0], Some("down")));
+}
+
+#[test]
+fn explicit_device_symbols_bind_reordered_ports_in_dump_and_snapshot() {
+    use serde_json::{json, Value};
+    use std::fmt::Write;
+    use std::process::Command;
+
+    let cases = [
+        ("$RESISTOR_3TERM", "p n sub"),
+        ("$CAPACITOR_3TERM", "p n sub"),
+        ("$NPN_4TERM", "c b e s"),
+        ("$PNP_4TERM", "c b e s"),
+        ("$MUX_2TO1", "i0 i1 s y"),
+        ("$MUX_2TO1_SUPPLY", "i0 i1 s y vp vn"),
+        ("$D_FLIP_FLOP_Q_ONLY_RESET_N", "d ck rst_n q"),
+        ("$D_FLIP_FLOP_Q_ONLY_RESET_N_SUPPLY", "d ck rst_n q vp vn"),
+        ("$D_LATCH_Q_ONLY", "d en q"),
+        ("$D_LATCH_Q_ONLY_SUPPLY", "d en q vp vn"),
+        ("$TIE_HIGH", "y"),
+        ("$TIE_HIGH_SUPPLY", "y vp vn"),
+        ("$TIE_LOW", "y"),
+        ("$TIE_LOW_SUPPLY", "y vp vn"),
+        ("$D_FLIP_FLOP_WITH_RESET", "d ck rst q qb"),
+        ("$D_FLIP_FLOP_WITH_RESET_SUPPLY", "d ck rst q qb vp vn"),
+    ];
+    // Give every host port a distinct net. Rotate the order so no multi-pin cell can
+    // pass by binding positionally, even when the number of terminals is odd.
+    let mut header = String::from("* symbols\n* @RNL(type=\"header\") {\n* @VERSION(\"0.4\");\n* @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\");\n");
+    let mut host = String::new();
+    let mut drawing = String::new();
+    for (i, (symbol, names)) in cases.iter().enumerate() {
+        let mut terms: Vec<_> = names.split_whitespace().collect();
+        terms.rotate_left(1);
+        let ports: Vec<_> = (0..terms.len()).map(|j| format!("port{j}")).collect();
+        let nets: Vec<_> = terms.iter().map(|name| format!("n{i}_{name}")).collect();
+        writeln!(header, "* @DEVICE(model=\"cell{i}\", terminals={ports:?});").unwrap();
+        writeln!(host, ".subckt cell{i} {}\n.ends\nX{i} {} cell{i}", ports.join(" "), nets.join(" ")).unwrap();
+        writeln!(drawing, "* #X{i} @SET-SYMBOL(terminals={terms:?}) {symbol} => @PLACE({},0);", 16 * i).unwrap();
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cells.sp");
+    std::fs::write(&file, format!("{header}* }}\n{host}* @RNL {{\n{drawing}* }}\n.end\n")).unwrap();
+    for include in [false, true] {
+        let run = |cmd: &str, args: &[&str]| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_rnl"));
+            command.arg(cmd).arg(&file).args(args);
+            if include {
+                command.arg("--include-std");
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{command:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let check = run("check", &[]);
+        assert!(check.contains("0 errors, 0 violations, 0 warnings"), "{check}");
+        let dump: Value = serde_json::from_str(&run("dump", &[])).unwrap();
+        let snapshot: Value = serde_json::from_str(&run("snapshot", &["--parts", "host,model"])).unwrap();
+        let scene = &dump["levels"][0];
+        let level = &snapshot["levels"][0];
+        for (i, (symbol, names)) in cases.iter().enumerate() {
+            let id = format!("#X{i}");
+            let find = |list: &Value| list.as_array().unwrap().iter().position(|o| o["id"] == id).unwrap();
+            let item = &scene["items"][find(&scene["items"])];
+            let drawing = &scene["symbols"][item["symbol"].as_u64().unwrap() as usize];
+            let host = &level["host"]["instances"][find(&level["host"]["instances"])];
+            let obj = &level["model"]["objects"][find(&level["model"]["objects"])];
+            assert_eq!(drawing["name"], *symbol);
+            assert_eq!(drawing["box_written"], true, "{symbol}");
+            assert_eq!(obj["symbol"]["value"], *symbol);
+            let count = names.split_whitespace().count();
+            assert_eq!(drawing["pins"].as_array().unwrap().len(), count);
+            assert_eq!(obj["pins"].as_array().unwrap().len(), count);
+            for (j, name) in names.split_whitespace().enumerate() {
+                let n = if j == 0 { count } else { j };
+                let net = format!("&n{i}_{name}");
+                let pin = &obj["pins"][j];
+                assert_eq!(host["terminals"][n - 1]["net"], net);
+                assert_eq!(drawing["pins"][j]["terminals"], json!([n.to_string()]), "{symbol} {name}");
+                assert_eq!(pin["reference"], format!("{id}::{name}"));
+                assert_eq!(pin["terminals"], json!([format!("{id}:{n}")]));
+                assert_eq!(pin["nets"], json!([net]));
+                assert_eq!(pin["local_at"], drawing["pins"][j]["pos"]);
+                for x in pin["local_at"].as_array().unwrap() {
+                    assert_eq!(x.as_f64().unwrap().fract(), 0.0, "{symbol} {name}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ordinary_passives_and_bipolar_transistors_keep_their_default_pins() {
+    let source = netlist("0.4", r#"@USE-PACKAGE(name="rnl-std-all", version="0.4")"#)
+        .replace(".end", "C1 b 0 1p\n.model nn NPN\n.model pp PNP\nQ1 c b e nn\nQ2 e b c pp\n.end");
+    let r = read(&MemoryProvider::new().with("t.sp", &source), &Options::default());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let lv = level(&r);
+    for (id, name, count) in [("#R1", "$RESISTOR", 2), ("#C1", "$CAPACITOR", 2), ("#Q1", "$NPN", 3), ("#Q2", "$PNP", 3)]
+    {
+        let obj = lv.objects.iter().find(|o| o.id == id).unwrap();
+        assert_eq!(obj.symbol.as_ref().unwrap().name, name);
+        assert_eq!(obj.pins.len(), count);
+    }
 }
 
 #[test]
