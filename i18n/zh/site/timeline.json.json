@@ -82,5 +82,7 @@
   "RNL Viewer 0.7.0 adds Format 3 libraries, offline project ZIPs, opt-in network access in Desktop and Local, panels that move between two sidebars and an interface theme independent of the canvas.": "RNL Viewer 0.7.0：新增格式 3 资源库、离线工程 ZIP、桌面版与本地版按需开启的网络访问、可在左右两个侧边栏之间移动的面板，以及独立于画布的界面主题。",
   "Viewer 0.7.1 makes Format 3 manifests easier to find, avoids unnecessary folder requests in Local and serve mode, and brings the main canvas controls to embeds and sidebar panels.": "Viewer 0.7.1：让格式 3 清单更易查找，避免本地版与服务模式下不必要的文件夹请求，并将主画布控件引入嵌入模式与侧边栏面板。",
   "Core 0.7.1 adds comment review bundles, shares comment rendering with the Viewer, reports effective usage settings and improves label placement.": "核心 0.7.1：新增评论评审汇总包，与查看器共用评论渲染，报告生效的用例设置，并改进标签摆放。",
-  "Viewer 0.7.2 connects agents to open desktop windows, keeps comment visibility and image exports in sync, and supports live reviews across Desktop, Local, sidebar panels and VS Code.": "Viewer 0.7.2：支持将 Agent 连接到已打开的桌面窗口，保持评论显示状态与图像导出同步，并支持跨桌面版、本地版、侧边栏面板与 VS Code 的实时评审。"
+  "Viewer 0.7.2 connects agents to open desktop windows, keeps comment visibility and image exports in sync, and supports live reviews across Desktop, Local, sidebar panels and VS Code.": "Viewer 0.7.2：支持将 Agent 连接到已打开的桌面窗口，保持评论显示状态与图像导出同步，并支持跨桌面版、本地版、侧边栏面板与 VS Code 的实时评审。",
+  "Core 0.7.2 adds 14 standard symbols for devices with substrate contacts and common logic cells, with explicit pin mapping for process libraries.": "核心 0.7.2：新增 14 个带衬底端器件与常用逻辑单元的标准符号，并支持面向工艺库的显式引脚映射。",
+  "Viewer 0.7.3 includes 14 new standard symbols and a local PlainAnalog Design Flow badge in the scrollable About dialog.": "Viewer 0.7.3：包含 14 个新标准符号，并在可滚动的“关于”对话框中提供本地 PlainAnalog Design Flow 徽章。"
 }
